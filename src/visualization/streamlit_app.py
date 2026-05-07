@@ -61,7 +61,9 @@ from src.data import (
     CacheManager,
     CorporateActionLog,
     IndustryProvider,
+    FileSignalIngester,
     MarketDB,
+    SignalStore,
     TradingCalendar,
     assess_market_data_quality,
     build_corporate_action_warnings,
@@ -1512,7 +1514,7 @@ def _render_paper_trading(
 
 def _render_data_manager() -> None:
     st.subheader("数据管理 / Data Manager")
-    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历", "行业数据"])
+    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历", "行业数据", "外部信号"])
     with data_tabs[0]:
         _render_cache_manager()
     with data_tabs[1]:
@@ -1525,6 +1527,8 @@ def _render_data_manager() -> None:
         _render_trading_calendar_manager()
     with data_tabs[5]:
         _render_industry_data_manager()
+    with data_tabs[6]:
+        _render_external_signal_manager()
 
 
 def _render_factor_analysis(
@@ -2002,6 +2006,34 @@ def _render_industry_data_manager() -> None:
         except Exception as exc:  # noqa: BLE001
             st.error(f"行业分类更新失败：{exc}")
     st.dataframe(_empty_if_none(cached), use_container_width=True)
+
+
+def _render_external_signal_manager() -> None:
+    store = SignalStore()
+    st.markdown("**外部信号 / External Signals**")
+    st.caption("外部 Agent 或文件写入的另类数据信号只作为策略/因子输入，不改变策略接口或交易执行语义。")
+    query_cols = st.columns(4)
+    start_date = query_cols[0].date_input("信号开始日期", value=date.today() - timedelta(days=30), key="signals_start")
+    end_date = query_cols[1].date_input("信号结束日期", value=date.today(), key="signals_end")
+    symbol_filter = query_cols[2].text_input("symbol", value="", key="signals_symbol_filter")
+    type_filter = query_cols[3].text_input("signal_type", value="", key="signals_type_filter")
+    try:
+        signals = store.read_signals_range(
+            start_date,
+            end_date,
+            symbol=symbol_filter.strip() or None,
+            signal_type=type_filter.strip() or None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"信号读取失败：{exc}")
+        signals = pd.DataFrame()
+    st.dataframe(_empty_if_none(signals), use_container_width=True)
+    if st.button("从 data/signals 导入 JSON/CSV", key="ingest_external_signals"):
+        try:
+            count = FileSignalIngester(store=store).ingest_all()
+            st.success(f"已导入外部信号：{count} 条")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"外部信号导入失败：{exc}")
 
 
 def _render_universe_data_manager() -> None:

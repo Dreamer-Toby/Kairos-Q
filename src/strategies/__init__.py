@@ -2,7 +2,7 @@ from src.strategies.base import Signal, StrategyBase, StrategyDecision, Strategy
 from src.strategies.buy_and_hold import BuyAndHoldStrategy
 from src.strategies.monthly_momentum import MonthlyMomentumRotationStrategy
 from src.strategies.multi_factor import MultiFactorStrategy
-from src.strategies.registry import StrategyRegistry, default_registry
+from src.strategies.registry import StrategyRegistry, auto_discover_strategies, default_registry
 from src.strategies.research_strategies import (
     EqualWeightRebalanceStrategy,
     MovingAverageTrendStrategy,
@@ -21,5 +21,6 @@ __all__ = [
     "StrategyRegistry",
     "StrategySpec",
     "VolatilityAdjustedMomentumStrategy",
+    "auto_discover_strategies",
     "default_registry",
 ]

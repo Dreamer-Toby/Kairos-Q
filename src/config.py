@@ -12,6 +12,7 @@ DATA_DIR = PROJECT_ROOT / "data"
 CALENDAR_DIR = DATA_DIR / "calendar"
 CACHE_DIR = DATA_DIR / "cache"
 CSV_DATA_DIR = DATA_DIR / "csv"
+SIGNALS_DIR = DATA_DIR / "signals"
 MARKET_DB_PATH = DATA_DIR / "market.duckdb"
 CHECKPOINTS_DIR = DATA_DIR / "checkpoints"
 BACKUPS_DIR = DATA_DIR / "backups"
@@ -57,6 +58,7 @@ def ensure_project_dirs() -> None:
         CALENDAR_DIR,
         CACHE_DIR,
         CSV_DATA_DIR,
+        SIGNALS_DIR,
         CHECKPOINTS_DIR,
         BACKUPS_DIR,
         RESULTS_DIR,

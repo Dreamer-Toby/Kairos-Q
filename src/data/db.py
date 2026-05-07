@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 import hashlib
+import json
 import uuid
 
 import duckdb
@@ -127,6 +128,21 @@ class MarketDB:
                 """
             )
             con.execute("CREATE INDEX IF NOT EXISTS idx_industry_mapping_lookup ON industry_mapping(symbol, effective_date)")
+            con.execute(
+                """
+                CREATE TABLE IF NOT EXISTS external_signals (
+                    date TIMESTAMP NOT NULL,
+                    symbol VARCHAR,
+                    signal_type VARCHAR NOT NULL,
+                    value DOUBLE NOT NULL,
+                    confidence DOUBLE NOT NULL,
+                    source VARCHAR NOT NULL,
+                    metadata_json VARCHAR NOT NULL,
+                    created_at TIMESTAMP NOT NULL
+                )
+                """
+            )
+            con.execute("CREATE INDEX IF NOT EXISTS idx_external_signals_lookup ON external_signals(date, symbol, signal_type, source)")
             con.execute(
                 """
                 CREATE TABLE IF NOT EXISTS intraday_bars (
@@ -691,6 +707,65 @@ class MarketDB:
             return None
         return timestamp.to_pydatetime()
 
+    def insert_external_signals(self, frame: pd.DataFrame) -> int:
+        prepared = _prepare_external_signals(frame)
+        if prepared.empty:
+            return 0
+        with self._connect() as con:
+            con.register("_external_signals", prepared)
+            con.execute("INSERT INTO external_signals BY NAME SELECT * FROM _external_signals")
+        return int(len(prepared))
+
+    def load_external_signals(
+        self,
+        *,
+        date: pd.Timestamp | str | None = None,
+        start_date: pd.Timestamp | str | None = None,
+        end_date: pd.Timestamp | str | None = None,
+        symbol: str | None = None,
+        signal_type: str | None = None,
+        source: str | None = None,
+    ) -> pd.DataFrame:
+        sql = [
+            """
+            SELECT date, symbol, signal_type, value, confidence, source, metadata_json, created_at
+            FROM external_signals
+            WHERE 1 = 1
+            """
+        ]
+        params: list[Any] = []
+        if date is not None:
+            start = pd.Timestamp(date).normalize().to_pydatetime()
+            end = (pd.Timestamp(date).normalize() + pd.Timedelta(days=1)).to_pydatetime()
+            sql.append("AND date >= ? AND date < ?")
+            params.extend([start, end])
+        if start_date is not None:
+            sql.append("AND date >= ?")
+            params.append(pd.Timestamp(start_date).normalize().to_pydatetime())
+        if end_date is not None:
+            sql.append("AND date < ?")
+            params.append((pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)).to_pydatetime())
+        if symbol is not None:
+            sql.append("AND symbol = ?")
+            params.append(str(symbol))
+        if signal_type is not None:
+            sql.append("AND signal_type = ?")
+            params.append(str(signal_type))
+        if source is not None:
+            sql.append("AND source = ?")
+            params.append(str(source))
+        sql.append("ORDER BY date, created_at, symbol")
+        with self._connect() as con:
+            frame = con.execute("\n".join(sql), params).fetchdf()
+        return _normalize_external_signals_frame(frame)
+
+    def delete_old_external_signals(self, *, retention_days: int = 365, now: datetime | None = None) -> int:
+        cutoff = (now or datetime.now()) - timedelta(days=int(retention_days))
+        with self._connect() as con:
+            count = int(con.execute("SELECT COUNT(*) FROM external_signals WHERE date < ?", [cutoff]).fetchone()[0] or 0)
+            con.execute("DELETE FROM external_signals WHERE date < ?", [cutoff])
+        return count
+
     def upsert_intraday_bars(self, frame: pd.DataFrame) -> int:
         prepared = _prepare_intraday_bars(frame)
         if prepared.empty:
@@ -1027,6 +1102,39 @@ def load_industry_mapping(
     return MarketDB(db_path).load_industry_mapping(symbols, effective_date=effective_date)
 
 
+def store_external_signals(frame: pd.DataFrame, *, db_path: Path | str | None = None) -> int:
+    return MarketDB(db_path).insert_external_signals(frame)
+
+
+def load_external_signals(
+    *,
+    date: pd.Timestamp | str | None = None,
+    start_date: pd.Timestamp | str | None = None,
+    end_date: pd.Timestamp | str | None = None,
+    symbol: str | None = None,
+    signal_type: str | None = None,
+    source: str | None = None,
+    db_path: Path | str | None = None,
+) -> pd.DataFrame:
+    return MarketDB(db_path).load_external_signals(
+        date=date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
+        signal_type=signal_type,
+        source=source,
+    )
+
+
+def clear_old_external_signals(
+    *,
+    retention_days: int = 365,
+    now: datetime | None = None,
+    db_path: Path | str | None = None,
+) -> int:
+    return MarketDB(db_path).delete_old_external_signals(retention_days=retention_days, now=now)
+
+
 def store_intraday_bars(frame: pd.DataFrame, *, db_path: Path | str | None = None) -> int:
     return MarketDB(db_path).upsert_intraday_bars(frame)
 
@@ -1189,6 +1297,73 @@ def _normalize_industry_mapping_frame(frame: pd.DataFrame) -> pd.DataFrame:
     result["fetched_at"] = pd.to_datetime(result["fetched_at"], errors="coerce")
     result["provider"] = result["provider"].astype(str)
     return result.dropna(subset=["effective_date"]).sort_values(["symbol", "effective_date"], ascending=[True, False])[columns].reset_index(drop=True)
+
+
+def _prepare_external_signals(frame: pd.DataFrame) -> pd.DataFrame:
+    columns = ["date", "symbol", "signal_type", "value", "confidence", "source", "metadata_json", "created_at"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+    prepared = frame.copy()
+    prepared.columns = [str(column).strip() for column in prepared.columns]
+    if "metadata_json" not in prepared.columns:
+        if "metadata" in prepared.columns:
+            prepared["metadata_json"] = prepared["metadata"].map(_metadata_to_json)
+        else:
+            prepared["metadata_json"] = "{}"
+    if "created_at" not in prepared.columns:
+        prepared["created_at"] = datetime.now()
+    if "symbol" not in prepared.columns:
+        prepared["symbol"] = pd.NA
+    prepared["date"] = pd.to_datetime(prepared["date"], errors="coerce")
+    prepared["symbol"] = prepared["symbol"].map(_blank_to_none)
+    prepared["signal_type"] = prepared["signal_type"].fillna("custom").astype(str)
+    prepared["value"] = pd.to_numeric(prepared["value"], errors="coerce")
+    prepared["confidence"] = pd.to_numeric(prepared["confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
+    prepared["source"] = prepared["source"].fillna("unknown").astype(str)
+    prepared["metadata_json"] = prepared["metadata_json"].map(_metadata_to_json)
+    prepared["created_at"] = pd.to_datetime(prepared["created_at"], errors="coerce")
+    prepared = prepared.dropna(subset=["date", "signal_type", "value", "confidence", "source", "created_at"])
+    return prepared[columns].sort_values(["date", "created_at"]).reset_index(drop=True)
+
+
+def _normalize_external_signals_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    columns = ["date", "symbol", "signal_type", "value", "confidence", "source", "metadata_json", "created_at"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+    result = frame.copy()
+    result["date"] = pd.to_datetime(result["date"], errors="coerce")
+    result["symbol"] = result["symbol"].map(_blank_to_none)
+    result["signal_type"] = result["signal_type"].astype(str)
+    result["value"] = pd.to_numeric(result["value"], errors="coerce")
+    result["confidence"] = pd.to_numeric(result["confidence"], errors="coerce")
+    result["source"] = result["source"].astype(str)
+    result["metadata_json"] = result["metadata_json"].fillna("{}").astype(str)
+    result["created_at"] = pd.to_datetime(result["created_at"], errors="coerce")
+    return result.dropna(subset=["date", "value", "confidence", "created_at"]).sort_values(["date", "created_at"])[columns].reset_index(drop=True)
+
+
+def _metadata_to_json(value: Any) -> str:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return "{}"
+        try:
+            json.loads(text)
+            return text
+        except json.JSONDecodeError:
+            return json.dumps({"raw": text}, ensure_ascii=False, sort_keys=True)
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return "{}"
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _blank_to_none(value: Any) -> str | None:
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    if text == "" or text.lower() in {"nan", "none", "null", "<na>"}:
+        return None
+    return text
 
 
 def _prepare_intraday_bars(frame: pd.DataFrame) -> pd.DataFrame:
