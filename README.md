@@ -17,6 +17,20 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
+Streamlit 使用 multipage 结构：
+
+- `app.py`：入口和回测页壳，保持轻量；
+- `pages/01_backtest.py`：回测；
+- `pages/02_run_history.py`：Run History；
+- `pages/03_batch_experiments.py`：Batch；
+- `pages/04_factor_analysis.py`：因子分析；
+- `pages/05_strategy_sandbox.py`：策略沙箱；
+- `pages/06_paper_trading.py`：模拟交易；
+- `pages/07_data_management.py`：数据管理；
+- `pages/08_system.py`：系统管理。
+
+共用 Streamlit 组件放在 `src/visualization/components.py`，Plotly 图表放在 `src/visualization/charts.py`。
+
 默认 ETF 池：
 
 - `510300` 沪深300ETF
