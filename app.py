@@ -22,8 +22,19 @@ def main() -> None:
     ensure_project_dirs()
     st.title("Kairos-Q")
     st.caption("本地量化研究、回测、模拟交易和运维控制台")
-    st.info("请从左侧页面导航进入具体功能。回测页在 **Backtest / 回测**，当前页只作为应用入口。")
+    st.markdown(
+        """
+        <div style="max-width: 920px; margin-top: 1.75rem; margin-bottom: 3.25rem;">
+          <p style="font-size: 1.18rem; line-height: 1.75; color: #475569; font-style: italic;">
+            In the life of markets, as in the life of nations, everything is sometimes compressed into
+            a single, quivering second — and it is for that second alone that kairos was built.
+          </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
+    st.markdown("### 功能目录")
     cols = st.columns(2)
     for index, (name, description) in enumerate(PAGE_GUIDE):
         with cols[index % 2]:
