@@ -6,6 +6,7 @@ __pycache__/
 .streamlit/secrets.toml
 AGENTS.md
 ROADMAP.md
+STRATEGY_INTERFACE.md
 prompts/
 data/cache/
 data/checkpoints/
