@@ -5,6 +5,7 @@ __pycache__/
 .mypy_cache/
 .streamlit/secrets.toml
 AGENTS.md
+ROADMAP.md
 prompts/
 data/cache/
 data/checkpoints/
