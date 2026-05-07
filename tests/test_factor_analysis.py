@@ -11,6 +11,8 @@ from src.analysis.factor_analysis import (
     compute_ic_series,
     factor_correlation_matrix,
     factor_decay,
+    industry_exposure_analysis,
+    neutralize_factor_panel,
     quantile_analysis,
     summarize_ic,
 )
@@ -71,6 +73,32 @@ def test_analyze_ic_returns_series_and_summary() -> None:
     assert result.summary["ic_mean"] == 1.0
 
 
+def test_analyze_ic_supports_industry_neutralization() -> None:
+    factors = pd.DataFrame(
+        {"AAA": [1.0], "BBB": [3.0], "CCC": [10.0], "DDD": [12.0]},
+        index=[pd.Timestamp("2024-01-01")],
+    )
+    returns = pd.DataFrame(
+        {"AAA": [-1.0], "BBB": [1.0], "CCC": [-1.0], "DDD": [1.0]},
+        index=[pd.Timestamp("2024-01-01")],
+    )
+    industry_map = {"AAA": "金融", "BBB": "金融", "CCC": "消费", "DDD": "消费"}
+
+    result = analyze_ic(factors, returns, method="rank", neutralization="industry", industry_map=industry_map)
+
+    assert result.summary["ic_mean"] == 1.0
+
+
+def test_neutralize_factor_panel_supports_market_cap_series() -> None:
+    factors = pd.DataFrame({"AAA": [1.0], "BBB": [2.0], "CCC": [3.0]}, index=[pd.Timestamp("2024-01-01")])
+    caps = pd.Series({"AAA": 100.0, "BBB": 200.0, "CCC": 400.0})
+
+    neutralized = neutralize_factor_panel(factors, method="market_cap", market_caps=caps)
+
+    assert list(neutralized.columns) == ["AAA", "BBB", "CCC"]
+    assert abs(float(neutralized.iloc[0].sum())) < 1e-10
+
+
 def test_quantile_analysis_outputs_group_returns_and_long_short() -> None:
     factors = _factor_frame()
     returns = factors / 100
@@ -106,6 +134,17 @@ def test_factor_correlation_matrix_aligns_factor_panels() -> None:
     correlation = factor_correlation_matrix({"f1": factors, "f2": factors * 2})
 
     assert correlation.loc["f1", "f2"] == 1.0
+
+
+def test_industry_exposure_analysis_summarizes_distribution() -> None:
+    factors = pd.DataFrame({"AAA": [1.0], "BBB": [3.0], "CCC": [5.0]}, index=[pd.Timestamp("2024-01-01")])
+    industry_map = {"AAA": "金融", "BBB": "金融", "CCC": "消费"}
+
+    exposure = industry_exposure_analysis(factors, industry_map)
+
+    financial = exposure[exposure["industry"] == "金融"].iloc[0]
+    assert int(financial["count"]) == 2
+    assert float(financial["mean"]) == 2.0
 
 
 def test_compute_factor_panel_can_cache_values_in_duckdb(tmp_path: Path) -> None:

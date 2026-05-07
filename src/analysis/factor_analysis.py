@@ -7,6 +7,7 @@ import pandas as pd
 
 from src.data.db import MarketDB
 from src.factors.base import FactorBase
+from src.factors.neutralization import double_neutralize, industry_neutralize, market_cap_neutralize
 
 
 @dataclass(frozen=True)
@@ -79,9 +80,52 @@ def analyze_ic(
     factor_values: pd.DataFrame | pd.Series,
     forward_returns: pd.DataFrame | pd.Series,
     method: str = "rank",
+    *,
+    neutralization: str = "none",
+    industry_map: dict[str, str] | None = None,
+    market_caps: pd.DataFrame | pd.Series | None = None,
 ) -> ICAnalysisResult:
-    ic_series = compute_ic_series(factor_values, forward_returns, method=method)
+    panel = neutralize_factor_panel(
+        factor_values,
+        method=neutralization,
+        industry_map=industry_map,
+        market_caps=market_caps,
+    )
+    ic_series = compute_ic_series(panel, forward_returns, method=method)
     return ICAnalysisResult(ic_series=ic_series, summary=summarize_ic(ic_series))
+
+
+def neutralize_factor_panel(
+    factor_values: pd.DataFrame | pd.Series,
+    *,
+    method: str = "none",
+    industry_map: dict[str, str] | None = None,
+    market_caps: pd.DataFrame | pd.Series | None = None,
+) -> pd.DataFrame:
+    neutralization = str(method or "none").lower()
+    if neutralization in {"none", "raw", "原始"}:
+        return _to_wide_frame(factor_values)
+    factor_frame = _to_wide_frame(factor_values)
+    if factor_frame.empty:
+        return factor_frame
+    market_cap_frame = _market_caps_to_frame(market_caps, factor_frame) if market_caps is not None else pd.DataFrame(index=factor_frame.index)
+    rows: list[pd.Series] = []
+    for current_date, values in factor_frame.iterrows():
+        if neutralization in {"industry", "行业"}:
+            adjusted = industry_neutralize(values, industry_map or {})
+        elif neutralization in {"market_cap", "marketcap", "市值"}:
+            caps = _caps_for_date(market_cap_frame, current_date, values.index)
+            adjusted = market_cap_neutralize(values, caps)
+        elif neutralization in {"double", "both", "双重"}:
+            caps = _caps_for_date(market_cap_frame, current_date, values.index)
+            adjusted = double_neutralize(values, industry_map or {}, caps)
+        else:
+            raise ValueError("neutralization 必须是 none / industry / market_cap / double")
+        adjusted.name = current_date
+        rows.append(adjusted.reindex(factor_frame.columns))
+    result = pd.DataFrame(rows)
+    result.index = pd.DatetimeIndex(result.index, name="date")
+    return result.sort_index()
 
 
 def quantile_analysis(
@@ -187,6 +231,41 @@ def factor_correlation_matrix(factor_dict: Mapping[str, pd.DataFrame | pd.Series
         return pd.DataFrame()
     combined = pd.DataFrame(columns).dropna(how="all")
     return combined.corr()
+
+
+def industry_exposure_analysis(
+    factor_values: pd.DataFrame | pd.Series,
+    industry_map: dict[str, str],
+) -> pd.DataFrame:
+    """Summarize factor value distribution by industry."""
+
+    if isinstance(factor_values, pd.Series) and not isinstance(factor_values.index, pd.MultiIndex):
+        frame = pd.DataFrame(
+            {
+                "symbol": factor_values.index.astype(str),
+                "value": pd.to_numeric(factor_values, errors="coerce").to_numpy(),
+            }
+        )
+        frame["date"] = pd.NaT
+    else:
+        wide = _to_wide_frame(factor_values)
+        if wide.empty:
+            return pd.DataFrame(columns=["date", "industry", "count", "mean", "std", "min", "max"])
+        frame = wide.stack().rename("value").reset_index()
+        frame.columns = ["date", "symbol", "value"]
+    frame["symbol"] = frame["symbol"].astype(str)
+    frame["industry"] = frame["symbol"].map(lambda symbol: industry_map.get(str(symbol), "未分类"))
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce")
+    frame = frame.dropna(subset=["value"])
+    if frame.empty:
+        return pd.DataFrame(columns=["date", "industry", "count", "mean", "std", "min", "max"])
+    grouped = (
+        frame.groupby(["date", "industry"], dropna=False)["value"]
+        .agg(count="count", mean="mean", std="std", min="min", max="max")
+        .reset_index()
+    )
+    grouped["std"] = grouped["std"].fillna(0.0)
+    return grouped.sort_values(["date", "industry"]).reset_index(drop=True)
 
 
 def compute_forward_returns_from_prices(
@@ -298,3 +377,22 @@ def _prices_to_close_frame(prices: dict[str, pd.DataFrame] | pd.DataFrame) -> pd
     frame = frame[~frame.index.isna()].sort_index()
     frame.index = pd.DatetimeIndex(frame.index, name="date")
     return frame.apply(pd.to_numeric, errors="coerce")
+
+
+def _caps_for_date(market_cap_frame: pd.DataFrame, current_date: pd.Timestamp, symbols: pd.Index) -> pd.Series:
+    if market_cap_frame.empty:
+        return pd.Series(index=symbols, dtype="float64")
+    if current_date in market_cap_frame.index:
+        return pd.to_numeric(market_cap_frame.loc[current_date], errors="coerce").reindex(symbols)
+    previous = market_cap_frame.loc[market_cap_frame.index <= current_date]
+    if previous.empty:
+        return pd.Series(index=symbols, dtype="float64")
+    return pd.to_numeric(previous.iloc[-1], errors="coerce").reindex(symbols)
+
+
+def _market_caps_to_frame(market_caps: pd.DataFrame | pd.Series, factor_frame: pd.DataFrame) -> pd.DataFrame:
+    if isinstance(market_caps, pd.Series) and not isinstance(market_caps.index, pd.MultiIndex):
+        caps = pd.to_numeric(market_caps, errors="coerce")
+        caps.index = caps.index.astype(str)
+        return pd.DataFrame([caps.reindex(factor_frame.columns)] * len(factor_frame.index), index=factor_frame.index)
+    return _to_wide_frame(market_caps)

@@ -31,9 +31,12 @@ from src.data.db import (
     clear_factor_value_cache,
     ensure_market_db,
     load_factor_values,
+    load_industry_mapping,
     load_intraday_bars,
+    load_latest_fundamentals_as_of,
     load_market_history,
     store_factor_values,
+    store_industry_mapping,
     store_intraday_bars,
     store_market_history,
 )
@@ -44,6 +47,14 @@ from src.data.fundamental import (
     FundamentalDataStore,
     FundamentalRecord,
     normalize_fundamental_frame,
+)
+from src.data.industry import (
+    INDUSTRY_COLUMNS,
+    UNCATEGORIZED_INDUSTRY,
+    IndustryDataStore,
+    IndustryProvider,
+    IndustryRecord,
+    normalize_industry_frame,
 )
 from src.data.quality import DataQualityReport, assess_market_data_quality, assess_ohlcv_quality
 from src.data.realtime import (
@@ -97,7 +108,11 @@ __all__ = [
     "FUNDAMENTAL_COLUMNS",
     "FundamentalDataStore",
     "FundamentalRecord",
+    "INDUSTRY_COLUMNS",
     "ImportValidation",
+    "IndustryDataStore",
+    "IndustryProvider",
+    "IndustryRecord",
     "IntradayBar",
     "IntradayBarBuilder",
     "MarketDB",
@@ -112,6 +127,7 @@ __all__ = [
     "import_csv_file",
     "list_csv_files",
     "normalize_fundamental_frame",
+    "normalize_industry_frame",
     "normalize_ohlcv_frame",
     "normalize_symbol",
     "preview_csv_file",
@@ -133,10 +149,13 @@ __all__ = [
     "clear_old_intraday_bars",
     "clear_factor_value_cache",
     "load_factor_values",
+    "load_industry_mapping",
     "load_intraday_bars",
+    "load_latest_fundamentals_as_of",
     "load_market_history",
     "load_universe_registry",
     "store_factor_values",
+    "store_industry_mapping",
     "store_intraday_bars",
     "store_market_history",
     "save_universe_registry",
@@ -144,4 +163,5 @@ __all__ = [
     "get_data_provider",
     "assess_market_data_quality",
     "assess_ohlcv_quality",
+    "UNCATEGORIZED_INDUSTRY",
 ]

@@ -7,7 +7,7 @@ from src.analysis.batch_report import (
     build_batch_report,
     export_batch_report_markdown,
 )
-from src.analysis.attribution import AttributionResult, brinson_attribution
+from src.analysis.attribution import AttributionResult, brinson_attribution, industry_brinson_attribution
 from src.analysis.best_run import BestRunResult, compare_current_to_best
 from src.analysis.capacity import CapacityResult, estimate_strategy_capacity
 from src.analysis.config_diff import diff_configs, diff_run_configs
@@ -28,6 +28,8 @@ from src.analysis.factor_analysis import (
     compute_ic_series,
     factor_correlation_matrix,
     factor_decay,
+    industry_exposure_analysis,
+    neutralize_factor_panel,
     quantile_analysis,
     summarize_ic,
 )
@@ -117,6 +119,7 @@ __all__ = [
     "bonferroni_correction",
     "bootstrap_significance",
     "brinson_attribution",
+    "industry_brinson_attribution",
     "build_parameter_effect_summary",
     "build_rebalance_audit",
     "build_batch_index",
@@ -141,6 +144,8 @@ __all__ = [
     "export_run_report_markdown",
     "factor_correlation_matrix",
     "factor_decay",
+    "industry_exposure_analysis",
+    "neutralize_factor_panel",
     "estimate_sharpe_p_values",
     "estimate_strategy_capacity",
     "fdr_correction",

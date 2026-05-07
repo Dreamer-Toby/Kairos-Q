@@ -116,6 +116,19 @@ class MarketDB:
             con.execute("CREATE INDEX IF NOT EXISTS idx_fundamentals_lookup ON fundamentals(symbol, date, available_at)")
             con.execute(
                 """
+                CREATE TABLE IF NOT EXISTS industry_mapping (
+                    symbol VARCHAR NOT NULL,
+                    industry_code VARCHAR,
+                    industry_name VARCHAR NOT NULL,
+                    effective_date TIMESTAMP NOT NULL,
+                    provider VARCHAR NOT NULL,
+                    fetched_at TIMESTAMP NOT NULL
+                )
+                """
+            )
+            con.execute("CREATE INDEX IF NOT EXISTS idx_industry_mapping_lookup ON industry_mapping(symbol, effective_date)")
+            con.execute(
+                """
                 CREATE TABLE IF NOT EXISTS intraday_bars (
                     symbol VARCHAR NOT NULL,
                     timestamp TIMESTAMP NOT NULL,
@@ -614,6 +627,70 @@ class MarketDB:
             frame = con.execute(query, params).fetchdf()
         return _normalize_fundamentals_frame(frame)
 
+    def upsert_industry_mapping(
+        self,
+        frame: pd.DataFrame,
+        *,
+        provider: str = "akshare",
+        fetched_at: datetime | None = None,
+    ) -> int:
+        prepared = _prepare_industry_mapping(frame, provider=provider, fetched_at=fetched_at)
+        if prepared.empty:
+            return 0
+        with self._connect() as con:
+            for row in prepared[["symbol", "effective_date", "provider"]].itertuples(index=False):
+                con.execute(
+                    "DELETE FROM industry_mapping WHERE symbol = ? AND effective_date = ? AND provider = ?",
+                    [row.symbol, row.effective_date, row.provider],
+                )
+            con.register("_industry_mapping", prepared)
+            con.execute("INSERT INTO industry_mapping BY NAME SELECT * FROM _industry_mapping")
+        return int(len(prepared))
+
+    def load_industry_mapping(
+        self,
+        symbols: list[str] | None = None,
+        *,
+        effective_date: pd.Timestamp | str | None = None,
+    ) -> pd.DataFrame:
+        sql = [
+            """
+            SELECT symbol, industry_code, industry_name, effective_date, provider, fetched_at
+            FROM industry_mapping
+            WHERE 1 = 1
+            """
+        ]
+        params: list[Any] = []
+        if symbols:
+            placeholders = ",".join("?" for _ in symbols)
+            sql.append(f"AND symbol IN ({placeholders})")
+            params.extend(str(symbol) for symbol in symbols)
+        if effective_date is not None:
+            sql.append("AND effective_date <= ?")
+            params.append(pd.Timestamp(effective_date).to_pydatetime())
+        sql.append("ORDER BY symbol, effective_date DESC, fetched_at DESC")
+        with self._connect() as con:
+            frame = con.execute("\n".join(sql), params).fetchdf()
+        normalized = _normalize_industry_mapping_frame(frame)
+        if normalized.empty or effective_date is None:
+            return normalized
+        return normalized.drop_duplicates(subset=["symbol"], keep="first").reset_index(drop=True)
+
+    def latest_industry_mapping_fetch_time(self, provider: str = "akshare") -> datetime | None:
+        if not self.db_path.exists():
+            return None
+        with self._connect() as con:
+            value = con.execute(
+                "SELECT MAX(fetched_at) FROM industry_mapping WHERE provider = ?",
+                [str(provider)],
+            ).fetchone()[0]
+        if value is None:
+            return None
+        timestamp = pd.Timestamp(value)
+        if pd.isna(timestamp):
+            return None
+        return timestamp.to_pydatetime()
+
     def upsert_intraday_bars(self, frame: pd.DataFrame) -> int:
         prepared = _prepare_intraday_bars(frame)
         if prepared.empty:
@@ -931,6 +1008,25 @@ def load_latest_fundamentals_as_of(
     return MarketDB(db_path).latest_fundamentals_as_of(symbols, date)
 
 
+def store_industry_mapping(
+    frame: pd.DataFrame,
+    *,
+    provider: str = "akshare",
+    db_path: Path | str | None = None,
+    fetched_at: datetime | None = None,
+) -> int:
+    return MarketDB(db_path).upsert_industry_mapping(frame, provider=provider, fetched_at=fetched_at)
+
+
+def load_industry_mapping(
+    symbols: list[str] | None = None,
+    *,
+    effective_date: pd.Timestamp | str | None = None,
+    db_path: Path | str | None = None,
+) -> pd.DataFrame:
+    return MarketDB(db_path).load_industry_mapping(symbols, effective_date=effective_date)
+
+
 def store_intraday_bars(frame: pd.DataFrame, *, db_path: Path | str | None = None) -> int:
     return MarketDB(db_path).upsert_intraday_bars(frame)
 
@@ -1051,6 +1147,48 @@ def _normalize_fundamentals_frame(frame: pd.DataFrame) -> pd.DataFrame:
     if "symbol" in result.columns:
         result["symbol"] = result["symbol"].astype(str)
     return result.reset_index(drop=True)
+
+
+def _prepare_industry_mapping(
+    frame: pd.DataFrame,
+    *,
+    provider: str,
+    fetched_at: datetime | None,
+) -> pd.DataFrame:
+    columns = ["symbol", "industry_code", "industry_name", "effective_date", "provider", "fetched_at"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+    prepared = frame.copy()
+    prepared.columns = [str(column).strip() for column in prepared.columns]
+    if "industry_code" not in prepared.columns:
+        prepared["industry_code"] = ""
+    if "effective_date" not in prepared.columns:
+        prepared["effective_date"] = pd.Timestamp(fetched_at or datetime.now()).normalize()
+    if "fetched_at" not in prepared.columns:
+        prepared["fetched_at"] = fetched_at or datetime.now()
+    prepared["provider"] = str(provider)
+    prepared["symbol"] = prepared["symbol"].astype(str)
+    prepared["industry_code"] = prepared["industry_code"].fillna("").astype(str)
+    prepared["industry_name"] = prepared["industry_name"].fillna("未分类").astype(str)
+    prepared["effective_date"] = pd.to_datetime(prepared["effective_date"], errors="coerce")
+    prepared["fetched_at"] = pd.to_datetime(prepared["fetched_at"], errors="coerce")
+    prepared = prepared.dropna(subset=["symbol", "effective_date", "fetched_at"])
+    prepared.loc[prepared["industry_name"].str.strip() == "", "industry_name"] = "未分类"
+    return prepared[columns].sort_values(["symbol", "effective_date"]).reset_index(drop=True)
+
+
+def _normalize_industry_mapping_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    columns = ["symbol", "industry_code", "industry_name", "effective_date", "provider", "fetched_at"]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+    result = frame.copy()
+    result["symbol"] = result["symbol"].astype(str)
+    result["industry_code"] = result["industry_code"].fillna("").astype(str)
+    result["industry_name"] = result["industry_name"].fillna("未分类").astype(str)
+    result["effective_date"] = pd.to_datetime(result["effective_date"], errors="coerce")
+    result["fetched_at"] = pd.to_datetime(result["fetched_at"], errors="coerce")
+    result["provider"] = result["provider"].astype(str)
+    return result.dropna(subset=["effective_date"]).sort_values(["symbol", "effective_date"], ascending=[True, False])[columns].reset_index(drop=True)
 
 
 def _prepare_intraday_bars(frame: pd.DataFrame) -> pd.DataFrame:

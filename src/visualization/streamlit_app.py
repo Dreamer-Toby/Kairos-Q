@@ -30,6 +30,7 @@ from src.analysis import (
     export_run_report_markdown,
     factor_correlation_matrix,
     factor_decay,
+    industry_exposure_analysis,
     list_batches,
     load_batch_summary,
     parse_tags,
@@ -59,6 +60,7 @@ from src.config_presets import delete_preset, list_presets, load_preset, save_pr
 from src.data import (
     CacheManager,
     CorporateActionLog,
+    IndustryProvider,
     MarketDB,
     TradingCalendar,
     assess_market_data_quality,
@@ -68,6 +70,7 @@ from src.data import (
     get_data_provider,
     import_csv_file,
     list_csv_files,
+    load_latest_fundamentals_as_of,
     load_universe_registry,
     preview_csv_file,
     delete_universe_registry_record,
@@ -1509,7 +1512,7 @@ def _render_paper_trading(
 
 def _render_data_manager() -> None:
     st.subheader("数据管理 / Data Manager")
-    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历"])
+    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历", "行业数据"])
     with data_tabs[0]:
         _render_cache_manager()
     with data_tabs[1]:
@@ -1520,6 +1523,8 @@ def _render_data_manager() -> None:
         _render_universe_data_manager()
     with data_tabs[4]:
         _render_trading_calendar_manager()
+    with data_tabs[5]:
+        _render_industry_data_manager()
 
 
 def _render_factor_analysis(
@@ -1569,6 +1574,12 @@ def _render_factor_analysis(
     quantile_groups = int(setting_cols[1].number_input("分层组数", min_value=2, max_value=10, value=5, step=1))
     max_lag = int(setting_cols[2].number_input("衰减最大天数", min_value=1, max_value=60, value=20, step=1))
     ic_method = setting_cols[3].selectbox("IC 方法", ["rank", "normal"], index=0)
+    neutralization_label = st.selectbox(
+        "因子中性化",
+        ["原始", "行业", "市值", "双重"],
+        index=0,
+        key="factor_analysis_neutralization",
+    )
     use_factor_cache = st.checkbox("缓存因子值到 DuckDB", value=True, key="factor_analysis_cache")
 
     factor_params: dict[str, dict[str, Any]] = {}
@@ -1629,10 +1640,38 @@ def _render_factor_analysis(
         st.warning("因子计算没有生成有效结果。")
         return
 
+    neutralization_options = {"原始": "none", "行业": "industry", "市值": "market_cap", "双重": "double"}
+    neutralization_method = neutralization_options[neutralization_label]
+    industry_map: dict[str, str] = {}
+    market_caps = pd.DataFrame()
+    if neutralization_method in {"industry", "double"}:
+        try:
+            industry_map = IndustryProvider().get_industry_mapping()
+        except Exception as exc:  # noqa: BLE001
+            st.warning(f"行业映射读取失败，将按未分类处理：{exc}")
+            industry_map = {}
+    if neutralization_method in {"market_cap", "double"}:
+        try:
+            fundamentals = load_latest_fundamentals_as_of(symbols, end_date)
+            if not fundamentals.empty and "market_cap" in fundamentals.columns:
+                market_caps = pd.DataFrame(
+                    [fundamentals.set_index("symbol")["market_cap"].reindex(symbols)],
+                    index=[pd.Timestamp(end_date)],
+                )
+        except Exception as exc:  # noqa: BLE001
+            st.warning(f"市值数据读取失败，中性化会降级处理：{exc}")
+
     primary_id = next(iter(factor_panels))
     primary_panel = factor_panels[primary_id]
     st.subheader(f"IC / IR：{primary_id}")
-    ic_result = analyze_ic(primary_panel, forward_returns, method=ic_method)
+    ic_result = analyze_ic(
+        primary_panel,
+        forward_returns,
+        method=ic_method,
+        neutralization=neutralization_method,
+        industry_map=industry_map,
+        market_caps=market_caps,
+    )
     st.dataframe(pd.DataFrame([ic_result.summary]), use_container_width=True)
     if not ic_result.ic_series.empty:
         ic_frame = ic_result.ic_series.to_frame("IC")
@@ -1640,6 +1679,11 @@ def _render_factor_analysis(
         st.line_chart(ic_frame)
     else:
         st.info("IC 序列为空，可能是可比标的不足或前瞻收益缺失。")
+
+    if industry_map:
+        st.subheader("行业暴露")
+        exposure = industry_exposure_analysis(primary_panel, industry_map)
+        st.dataframe(exposure, use_container_width=True)
 
     st.subheader("分层回测")
     quantile_result = quantile_analysis(primary_panel, forward_returns, n_groups=quantile_groups)
@@ -1936,6 +1980,28 @@ def _render_trading_calendar_manager() -> None:
             st.success("交易日历缓存已刷新")
         else:
             st.warning("交易日历获取失败，已保留内置规则 fallback")
+
+
+def _render_industry_data_manager() -> None:
+    provider = IndustryProvider()
+    st.markdown("**行业分类数据**")
+    st.caption("行业分类用于因子中性化和归因分析；获取失败不会阻断系统，会降级为未分类。")
+    cached = provider.store.load()
+    latest = provider.store.latest_fetch_time()
+    status_cols = st.columns(3)
+    status_cols[0].metric("缓存行数", int(len(cached)))
+    status_cols[1].metric("覆盖标的", int(cached["symbol"].nunique()) if not cached.empty else 0)
+    status_cols[2].metric("最近更新", latest.strftime("%Y-%m-%d %H:%M") if latest else "无")
+    if st.button("更新行业分类缓存", key="refresh_industry_mapping"):
+        try:
+            rows = provider.refresh()
+            if rows:
+                st.success(f"行业分类缓存已更新：{rows} 行")
+            else:
+                st.warning("行业分类获取失败或为空，保留现有缓存。")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"行业分类更新失败：{exc}")
+    st.dataframe(_empty_if_none(cached), use_container_width=True)
 
 
 def _render_universe_data_manager() -> None:
