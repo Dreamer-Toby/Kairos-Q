@@ -1333,6 +1333,25 @@ Phase 29 增加了盘中数据推送基础设施。它只服务于监控、实�
 - Paper Trading 新增“盘中监控”页签；
 - 页面可手动刷新行情快照，展示实时持仓盈亏、Kill Switch / 风控状态和订阅标的报价。
 
+## 交易日历
+
+Phase 30 增加了 A 股交易日历基础设施，用于调度、Paper Trading、T+1 结算和盘中行情时段判断，不改变策略接口、回测撮合或 run_score。
+
+核心模块位于 `src/data/calendar.py`：
+
+- `TradingCalendar`：判断交易日、上一/下一交易日、区间交易日数量和 A 股交易时段；
+- `ExchangeCalendar`：当前支持 `SSE` / `SZSE`，`HKEX` / `NYSE` 仅预留；
+- 数据优先级为本地 `data/calendar/sse_calendar.csv`、AKShare `tool_trade_date_hist_sina()`、内置规则 fallback；
+- 缓存有效期默认 1 年，AKShare 获取失败时只 warning 并使用规则推算。
+
+系统接入点：
+
+- 调度任务 `daily_data_update`、`daily_signal_compute`、`paper_trading_daily_run`、`paper_trading_decay_check` 和 `broker_reconciliation_check` 会在非交易日跳过；
+- `PaperTradingEngine.run_daily()` 在非交易日返回空运行结果并记录 `non_trading_day` warning；
+- 股票 T+1 使用 `next_trading_day()` 判断，周五买入会到周一才允许卖出，跨节假日同理；
+- `AKShareRealtimeProvider` 使用日历判断交易日和 9:30-11:30、13:00-15:00 交易时段；
+- Data Management 页面新增交易日历区域，可查看覆盖范围、今日状态并手动刷新缓存。
+
 ## 多资产支持
 
 Phase 25 增加了多资产交易规则基础设施，让 ETF、A 股股票和指数能在同一套研究系统中被明确区分。策略接口保持不变，策略仍然只输出 `target_weights`；资产差异由 market/engine 层处理。

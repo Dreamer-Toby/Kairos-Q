@@ -60,6 +60,7 @@ from src.data import (
     CacheManager,
     CorporateActionLog,
     MarketDB,
+    TradingCalendar,
     assess_market_data_quality,
     build_corporate_action_warnings,
     build_survivorship_warnings,
@@ -1371,7 +1372,7 @@ def _render_paper_trading(
 
 def _render_data_manager() -> None:
     st.subheader("数据管理 / Data Manager")
-    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理"])
+    data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历"])
     with data_tabs[0]:
         _render_cache_manager()
     with data_tabs[1]:
@@ -1380,6 +1381,8 @@ def _render_data_manager() -> None:
         _render_data_download_manager()
     with data_tabs[3]:
         _render_universe_data_manager()
+    with data_tabs[4]:
+        _render_trading_calendar_manager()
 
 
 def _render_factor_analysis(
@@ -1776,6 +1779,26 @@ def _render_data_download_manager() -> None:
                 rows.append({"symbol": symbol, "status": "error", "rows": 0, "error": str(exc)})
             progress.progress(index / max(len(symbols), 1))
         st.dataframe(pd.DataFrame(rows), use_container_width=True)
+
+
+def _render_trading_calendar_manager() -> None:
+    calendar = TradingCalendar()
+    coverage = calendar.coverage()
+    st.markdown("**交易日历**")
+    st.caption("优先使用本地缓存；缓存缺失或 AKShare 获取失败时降级为内置规则推算。")
+    st.json(coverage)
+    today = date.today()
+    is_trading = calendar.is_trading_day(today)
+    status_method = st.success if is_trading else st.info
+    status_method(f"今天 {today:%Y-%m-%d}：{'交易日' if is_trading else '非交易日'}")
+    col_prev, col_next, col_refresh = st.columns(3)
+    col_prev.metric("上一交易日", calendar.prev_trading_day(today).isoformat())
+    col_next.metric("下一交易日", calendar.next_trading_day(today).isoformat())
+    if col_refresh.button("刷新交易日历缓存", key="refresh_trading_calendar"):
+        if calendar.refresh():
+            st.success("交易日历缓存已刷新")
+        else:
+            st.warning("交易日历获取失败，已保留内置规则 fallback")
 
 
 def _render_universe_data_manager() -> None:

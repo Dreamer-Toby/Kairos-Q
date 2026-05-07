@@ -9,7 +9,7 @@ import pandas as pd
 
 from src.broker import BrokerAdapter, SimulatedBroker
 from src.config import PAPER_TRADING_DIR
-from src.data import DataProvider, get_data_provider
+from src.data import DataProvider, TradingCalendar, get_data_provider
 from src.logging import AuditLogger, get_logger
 from src.market import BarState, CashPolicy, CommissionModel, FixedBpsSlippageModel, MarketRule, SqrtImpactSlippageModel, TradeConstraintChecker, resolve_market_rule_for_symbol
 from src.notifications import NotificationManager
@@ -51,6 +51,7 @@ class PaperTradingEngine:
         kill_switch: KillSwitch | None = None,
         broker_adapter: BrokerAdapter | None = None,
         checkpoint_manager: CheckpointManager | None = None,
+        calendar: TradingCalendar | None = None,
     ) -> None:
         self.sessions_dir = Path(sessions_dir)
         self.data_provider = data_provider
@@ -60,6 +61,7 @@ class PaperTradingEngine:
         self.kill_switch = kill_switch
         self.broker_adapter = broker_adapter
         self.checkpoint_manager = checkpoint_manager
+        self.calendar = calendar or TradingCalendar(auto_fetch=False)
 
     def create_session(self, **kwargs: Any) -> PaperTradingSession:
         return create_paper_session(root_dir=self.sessions_dir, **kwargs)
@@ -80,6 +82,18 @@ class PaperTradingEngine:
         if current_session.status != "running":
             raise ValueError(f"Paper session is not running: {current_session.status}")
         current_date = pd.Timestamp(run_date or date.today()).normalize()
+        if not self.calendar.is_trading_day(current_date):
+            logger.info("paper_daily_run_skipped_non_trading_day session_id=%s date=%s", current_session.session_id, current_date.date())
+            return PaperTradingRunResult(
+                session_id=current_session.session_id,
+                run_date=current_date.strftime("%Y-%m-%d"),
+                target_weights={},
+                constrained_weights={},
+                orders=pd.DataFrame(),
+                executions=pd.DataFrame(),
+                equity_record={},
+                warnings=["non_trading_day"],
+            )
         logger.info("paper_daily_run_start session_id=%s date=%s", current_session.session_id, current_date.date())
 
         market_rule = MarketRule(**current_session.market_rule) if current_session.market_rule else MarketRule()

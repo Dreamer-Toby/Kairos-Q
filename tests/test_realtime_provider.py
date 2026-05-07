@@ -77,6 +77,12 @@ def test_provider_trading_time_check() -> None:
     assert not provider.is_trading_time(datetime(2024, 1, 2, 12, 0))
 
 
+def test_provider_trading_time_uses_calendar_day_check() -> None:
+    provider = AKShareRealtimeProvider(fetch_fn=_spot_frame)
+
+    assert not provider.is_trading_time(datetime(2024, 1, 6, 10, 0))
+
+
 def test_provider_error_degrades_to_warning() -> None:
     def _broken() -> pd.DataFrame:
         raise RuntimeError("network down")

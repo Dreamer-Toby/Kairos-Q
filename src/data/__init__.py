@@ -2,6 +2,7 @@ from src.data.akshare_provider import AKShareETFProvider
 from src.data.alt_data import AltDataProvider
 from src.data.base import DataProvider
 from src.data.cache_manager import CacheEntry, CacheIndex, CacheManager
+from src.data.calendar import ExchangeCalendar, TradingCalendar
 from src.data.corporate_actions import (
     CORPORATE_ACTION_COLUMNS,
     CorporateActionLog,
@@ -92,6 +93,7 @@ __all__ = [
     "Event",
     "EventBus",
     "EventType",
+    "ExchangeCalendar",
     "FUNDAMENTAL_COLUMNS",
     "FundamentalDataStore",
     "FundamentalRecord",
@@ -104,6 +106,7 @@ __all__ = [
     "REQUIRED_OHLCV_FIELDS",
     "RealtimeDataProvider",
     "RealtimeProviderRegistry",
+    "TradingCalendar",
     "STANDARD_OHLCV_FIELDS",
     "clean_ohlcv_frame",
     "import_csv_file",

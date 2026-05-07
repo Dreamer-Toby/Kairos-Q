@@ -9,6 +9,7 @@ from src.market.rules import MarketRule
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
+CALENDAR_DIR = DATA_DIR / "calendar"
 CACHE_DIR = DATA_DIR / "cache"
 CSV_DATA_DIR = DATA_DIR / "csv"
 MARKET_DB_PATH = DATA_DIR / "market.duckdb"
@@ -53,6 +54,7 @@ def ensure_project_dirs() -> None:
     """Create runtime directories used by cache, reports and figures."""
     for path in (
         DATA_DIR,
+        CALENDAR_DIR,
         CACHE_DIR,
         CSV_DATA_DIR,
         CHECKPOINTS_DIR,

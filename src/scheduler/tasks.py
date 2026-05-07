@@ -7,7 +7,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from src.config import DEFAULT_ETF_POOL, PAPER_TRADING_DIR, RUNS_DIR
-from src.data import get_data_provider
+from src.data import TradingCalendar, get_data_provider
 from src.logging import get_logger
 from src.notifications import NotificationManager
 from src.scheduler.health import HealthChecker
@@ -41,6 +41,8 @@ def daily_data_update(
     provider_id: str = "akshare",
     adjust: str = "qfq",
 ) -> dict[str, Any]:
+    if not _is_task_trading_day(end_date or date.today()):
+        return _skip_non_trading_day("daily_data_update", end_date or date.today())
     symbol_list = symbols or list(DEFAULT_ETF_POOL)
     end = pd.Timestamp(end_date or date.today()).date()
     start = pd.Timestamp(start_date or (pd.Timestamp(end) - pd.Timedelta(days=365))).date()
@@ -50,6 +52,8 @@ def daily_data_update(
 
 
 def daily_signal_compute(strategy_id: str = "monthly_momentum_rotation", symbols: list[str] | None = None) -> dict[str, Any]:
+    if not _is_task_trading_day(date.today()):
+        return _skip_non_trading_day("daily_signal_compute", date.today())
     from src.strategies import default_registry
 
     registry = default_registry()
@@ -74,6 +78,9 @@ def health_check(**kwargs: Any) -> dict[str, Any]:
 def paper_trading_daily_run(sessions_dir: str | None = None, run_date: str | date | None = None) -> dict[str, Any]:
     from src.paper_trading import PaperTradingEngine
 
+    target_date = run_date or date.today()
+    if not _is_task_trading_day(target_date):
+        return _skip_non_trading_day("paper_trading_daily_run", target_date)
     engine = PaperTradingEngine(sessions_dir=sessions_dir or PAPER_TRADING_DIR)
     results = engine.run_all_active(run_date=run_date)
     return {
@@ -84,6 +91,8 @@ def paper_trading_daily_run(sessions_dir: str | None = None, run_date: str | dat
 
 
 def paper_trading_decay_check(sessions_dir: str | None = None, window: int = 60) -> dict[str, Any]:
+    if not _is_task_trading_day(date.today()):
+        return _skip_non_trading_day("paper_trading_decay_check", date.today())
     from src.analysis import DecayMonitor
     from src.paper_trading import list_paper_sessions, load_paper_session
 
@@ -102,6 +111,8 @@ def paper_trading_decay_check(sessions_dir: str | None = None, window: int = 60)
 
 
 def broker_reconciliation_check(sessions_dir: str | None = None) -> dict[str, Any]:
+    if not _is_task_trading_day(date.today()):
+        return _skip_non_trading_day("broker_reconciliation_check", date.today())
     from src.broker import ReconciliationEngine, SimulatedBroker
     from src.paper_trading import list_paper_sessions, load_paper_session
 
@@ -148,6 +159,16 @@ def intraday_bar_cleanup(retention_days: int = 30) -> dict[str, Any]:
 
     removed = MarketDB().delete_old_intraday_bars(retention_days=retention_days)
     return {"removed": removed, "retention_days": int(retention_days)}
+
+
+def _is_task_trading_day(value: str | date) -> bool:
+    return TradingCalendar(auto_fetch=False).is_trading_day(value)
+
+
+def _skip_non_trading_day(task_name: str, value: str | date) -> dict[str, Any]:
+    day = pd.Timestamp(value).strftime("%Y-%m-%d")
+    logger.info("task_skipped_non_trading_day name=%s date=%s", task_name, day)
+    return {"skipped": True, "reason": "non_trading_day", "date": day}
 
 
 def _checkpoint_task_result(payload: dict[str, Any]) -> None:

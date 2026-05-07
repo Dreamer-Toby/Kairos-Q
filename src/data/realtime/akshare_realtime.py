@@ -8,6 +8,7 @@ import warnings
 
 import pandas as pd
 
+from src.data.calendar import TradingCalendar
 from src.data.symbol_utils import normalize_symbol
 from src.data.realtime.base import RealtimeDataProvider
 from src.data.realtime.quote import Quote
@@ -25,10 +26,12 @@ class AKShareRealtimeProvider(RealtimeDataProvider):
         poll_interval_seconds: int = 10,
         fetch_fn: Callable[[], pd.DataFrame] | None = None,
         clock: Callable[[], datetime] | None = None,
+        calendar: TradingCalendar | None = None,
     ) -> None:
         self.poll_interval_seconds = max(5, min(int(poll_interval_seconds), 60))
         self.fetch_fn = fetch_fn
         self.clock = clock or datetime.now
+        self.calendar = calendar or TradingCalendar(auto_fetch=False)
         self.logger = get_logger(__name__)
         self._symbols: set[str] = set()
         self._snapshots: dict[str, Quote] = {}
@@ -75,8 +78,11 @@ class AKShareRealtimeProvider(RealtimeDataProvider):
         self._callbacks.append(callback)
 
     def is_trading_time(self, now: datetime | None = None) -> bool:
-        current = (now or self.clock()).time()
-        return time(9, 15) <= current <= time(11, 30) or time(13, 0) <= current <= time(15, 0)
+        current_dt = now or self.clock()
+        if hasattr(self.calendar, "is_trading_hour"):
+            return bool(self.calendar.is_trading_hour(current_dt))
+        current = current_dt.time()
+        return time(9, 30) <= current <= time(11, 30) or time(13, 0) <= current <= time(15, 0)
 
     def poll_once(self, *, force: bool = False) -> dict[str, Quote]:
         if not force and not self.is_trading_time():

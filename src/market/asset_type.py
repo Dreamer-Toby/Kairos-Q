@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 from src.market.fees import ETF_FEE_SCHEDULE, STOCK_FEE_SCHEDULE, FeeSchedule
 
@@ -105,12 +106,27 @@ def is_st_symbol(symbol: str) -> bool:
     return text.startswith(("ST", "*ST"))
 
 
-def is_t1_sell_blocked(*, symbol: str, execution_date: str, last_buy_dates: dict[str, str], asset_type_override: str | AssetType | None = "auto") -> bool:
+def is_t1_sell_blocked(
+    *,
+    symbol: str,
+    execution_date: str,
+    last_buy_dates: dict[str, str],
+    asset_type_override: str | AssetType | None = "auto",
+    calendar: Any | None = None,
+) -> bool:
     profile = get_asset_profile(symbol, asset_type_override=asset_type_override)
     if profile.settlement != "T+1":
         return False
     last_buy_date = last_buy_dates.get(str(symbol))
-    return last_buy_date is not None and str(last_buy_date) >= str(execution_date)
+    if last_buy_date is None:
+        return False
+    if calendar is None:
+        from src.data.calendar import TradingCalendar
+
+        calendar = TradingCalendar(auto_fetch=False)
+    trading_calendar = calendar
+    first_sell_date = trading_calendar.next_trading_day(last_buy_date)
+    return str(execution_date) < first_sell_date.isoformat()
 
 
 def _resolve_asset_type(symbol: str, override: str | AssetType | None) -> AssetType:

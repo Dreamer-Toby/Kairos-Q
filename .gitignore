@@ -7,7 +7,9 @@ __pycache__/
 AGENTS.md
 ROADMAP.md
 STRATEGY_INTERFACE.md
+PLANNER_HANDOFF.md
 prompts/
+data/calendar/
 data/cache/
 data/checkpoints/
 data/backups/
