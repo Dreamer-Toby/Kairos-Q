@@ -334,6 +334,82 @@ python -m compileall .
 python -m src.strategies.create my_new_strategy
 ```
 
+## Headless CLI
+
+Phase 34 增加了根目录命令行入口 `cli.py`，用于让 shell、CI 或外部 Agent 直接调用现有回测、批量实验和报告能力。CLI 只做 orchestration，不实现新的策略、回测、OMS 或分析逻辑。
+
+查看帮助：
+
+```powershell
+python cli.py --help
+python cli.py backtest --help
+```
+
+配置文件是普通 JSON，例如：
+
+```json
+{
+  "strategy_id": "buy_and_hold",
+  "symbols": ["510300"],
+  "start_date": "2024-01-01",
+  "end_date": "2024-03-01",
+  "initial_cash": 1000000,
+  "data_provider_id": "csv",
+  "strategy_params": {}
+}
+```
+
+单次回测：
+
+```powershell
+python cli.py backtest --config configs/example_backtest.json --runs-dir results/runs
+```
+
+覆盖配置字段：
+
+```powershell
+python cli.py backtest --config configs/example_backtest.json --set strategy_params.lookback=60 --set initial_cash=2000000
+```
+
+参数网格预览：
+
+```powershell
+python cli.py grid-preview --grid configs/grid.json
+```
+
+批量实验：
+
+```powershell
+python cli.py batch --config configs/example_backtest.json --grid configs/grid.json --runs-dir results/runs --batches-dir results/batches
+```
+
+配置校验：
+
+```powershell
+python cli.py validate-config --config configs/example_backtest.json --grid configs/grid.json
+```
+
+读取历史 run report：
+
+```powershell
+python cli.py report --runs-dir results/runs --run-id 20260508_120000_buy_and_hold
+```
+
+构建历史 run index：
+
+```powershell
+python cli.py index --runs-dir results/runs
+```
+
+输出约定：
+
+- 默认输出 JSON，适合 Agent 或脚本稳定解析。
+- `--format text` 输出人读摘要。
+- `--output PATH` 可以把结果写入文件。
+- `--quiet` 抑制成功输出。
+- 错误时返回非 0 exit code，并输出稳定 JSON：`{"ok": false, "error": "...", "exit_code": 2}`。
+- `--debug` 只在排查问题时打印 traceback。
+
 ## 常见问题
 
 ### 启动时没有数据库怎么办？
