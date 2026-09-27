@@ -30,7 +30,9 @@ def test_dashboard_shows_quotes_without_technical_details(tmp_path, monkeypatch)
     assert not app.text_area
     assert not app.dataframe
     assert all(m.label not in {'缓存占用', '本地日线'} for m in app.metric)
-    app.segmented_control[0].set_value('1年').run()
+    app.selectbox(key='chart_window').set_value('5年').run()
+    app.segmented_control(key='chart_interval').set_value('周线').run()
+    assert app.metric[0].label.startswith('周收盘')
     assert not app.exception
     app.button(key='remove_510300').click().run()
     assert not app.exception

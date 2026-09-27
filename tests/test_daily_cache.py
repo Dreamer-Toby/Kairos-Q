@@ -205,3 +205,19 @@ def test_daily_backup_includes_watchlist_and_wal_data(tmp_path):
         with sqlite3.connect(str(tmp_path / 'backups' / result.backup_id / 'daily.sqlite')) as restored:
             assert restored.execute('SELECT COUNT(*) FROM bars').fetchone()[0] == 5
             assert restored.execute('SELECT name FROM watchlist').fetchone()[0] == 'ETF'
+
+
+def test_per_stock_budget_counts_all_series_and_rolls_back_new_data(tmp_path, monkeypatch):
+    cache = DailyCache(tmp_path / 'daily.sqlite')
+    start, end = date(2024, 1, 1), date(2024, 1, 5)
+    cache.history('AAPL', 'yahoo_us', 'none', start, end, bars)
+    original_size = cache.symbol_size_bytes('AAPL')
+    monkeypatch.setattr('src.data.daily_cache.SYMBOL_CACHE_LIMIT_BYTES', original_size + 100)
+    with pytest.raises(RuntimeError, match='10 MB'):
+        cache.history('AAPL', 'yahoo_us', 'qfq', start, end, bars)
+    assert cache.read('AAPL', 'yahoo_us', 'qfq', start, end).empty
+    assert len(cache.read('AAPL', 'yahoo_us', 'none', start, end)) == 5
+    with cache.connect() as con:
+        assert not con.execute("SELECT 1 FROM coverage WHERE adjust='qfq'").fetchone()
+    # A different stock gets its own budget.
+    assert len(cache.history('MSFT', 'yahoo_us', 'none', start, end, bars)) == 5

@@ -27,7 +27,7 @@ def chart_document(frame: pd.DataFrame, *, symbol: str, visible_start: pd.Timest
     data.insert(0, 'time', data.index.strftime('%Y-%m-%d'))
     payload = dict(symbol=symbol, currency=frame.attrs.get('currency', ''),
                    volumeUnit=frame.attrs.get('volume_unit', '源单位'),
-                   basis=frame.attrs.get('price_basis', 'qfq'),
+                   basis=frame.attrs.get('price_basis', 'qfq'), interval=frame.attrs.get('interval', '1d'),
                    visibleStart=pd.Timestamp(visible_start).strftime('%Y-%m-%d'),
                    bars=json.loads(data.to_json(orient='records', double_precision=10)))
     # JSON is inside a script element; a user-supplied symbol must not close it.

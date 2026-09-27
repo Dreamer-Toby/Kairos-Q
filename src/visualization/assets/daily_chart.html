@@ -29,8 +29,8 @@ button:focus-visible { outline: 2px solid #19766a; outline-offset: 2px; }
 <button id="zoom-out" aria-label="缩小K线" title="缩小K线">−</button>
 <button id="reset" title="恢复所选观察区间和自动价格缩放">重置视图</button>
 </div>
-<div id="legend" aria-label="日线行情"></div>
-<div id="chart" role="img" aria-label="交互式日K线和成交量图，支持拖动和缩放"></div>
+<div id="legend" aria-label="K线行情"></div>
+<div id="chart" role="img" aria-label="交互式K线和成交量图，支持拖动和缩放"></div>
 <div id="status" role="status"></div>
 <div id="hint"></div>
 </div>
@@ -52,7 +52,7 @@ const chart = L.createChart(host, {
         vertLine: { color: '#708894', style: L.LineStyle.Dashed, labelBackgroundColor: '#365564' },
         horzLine: { color: '#708894', style: L.LineStyle.Dashed, labelBackgroundColor: '#365564' } },
     rightPriceScale: { borderColor: '#e2e9ed', autoScale: true },
-    timeScale: { borderColor: '#e2e9ed', rightOffset: 4, minBarSpacing: 2, timeVisible: false },
+    timeScale: { borderColor: '#e2e9ed', rightOffset: 4, minBarSpacing: .3, timeVisible: false },
     handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true, axisDoubleClickReset: true },
     localization: { locale: 'zh-CN', dateFormat: 'yyyy-MM-dd' },
@@ -76,7 +76,7 @@ const number = value => value == null ? '—' : value.toLocaleString('zh-CN', { 
 function showBar(bar) {
     const values = [input.symbol + ' · ' + bar.time, '开 '+number(bar.open), '高 '+number(bar.high), '低 '+number(bar.low), '收 '+number(bar.close),
         '量 '+(bar.volume == null ? '—' : bar.volume.toLocaleString('zh-CN'))+(input.volumeUnit === 'shares' ? ' 股' : ''),
-        'MA20 '+number(bar.ma20), 'MA60 '+number(bar.ma60), input.currency];
+        'MA20'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma20), 'MA60'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma60), input.currency];
     document.getElementById('legend').replaceChildren(...values.map((text, i) => {
         const span = document.createElement('span'); span.textContent = text;
         if (i >= 1 && i <= 4) span.style.color = bar.close >= bar.open ? up : down;

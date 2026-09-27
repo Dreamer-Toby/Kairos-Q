@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import html
 
 import pandas as pd
 import streamlit as st
 
 from src.data.daily_cache import DailyCache
+from src.data.bar_intervals import history_start, weekly_bars
 from src.market.instruments import completed_market_date, currency_for_symbol, daily_series, market_for_symbol
 from src.data.watchlist import sync_watchlist
 from src.visualization.daily_chart import render_daily_chart
@@ -76,23 +76,28 @@ def render_daily_dashboard() -> None:
                 st.caption('部分行情暂未更新，当前显示上次数据。详情可在设置中查看。')
         end = targets[symbol]
         provider, adjust = daily_series(symbol)
-        frame = cache.read(symbol, provider, adjust, end - timedelta(days=364), end)
-        name, period = st.columns([2, 1])
+        frame = cache.read(symbol, provider, adjust, history_start(end), end)
+        name, interval_col, period = st.columns([2, 1, 1.3])
         name.markdown(f'### {html.escape(watchlist[symbol])}')
         name.caption(f'{symbol} · {MARKETS[market_for_symbol(symbol)]}')
-        window = period.segmented_control('观察区间', ['3个月', '6个月', '1年'], default='3个月')
+        interval = interval_col.segmented_control('周期', ['日线', '周线'], default='日线', key='chart_interval') or '日线'
+        window = period.selectbox('观察区间', ['3个月', '6个月', '1年', '3年', '5年'], key='chart_window')
         if frame.empty:
             st.info('暂无行情，请稍后点击刷新。')
             return
+        if interval == '周线':
+            frame = weekly_bars(frame, as_of=end)
         latest = frame.iloc[-1]
         previous = frame.close.iloc[-2] if len(frame) > 1 else None
         change = (latest.close / previous - 1) * 100 if previous else None
         quote = st.columns([1.4, 1, 1, 1])
-        quote[0].metric(f"收盘 · {frame.attrs.get('currency', currency_for_symbol(symbol))}", f'{latest.close:,.2f}',
+        quote[0].metric(f"{'周收盘' if interval == '周线' else '收盘'} · {frame.attrs.get('currency', currency_for_symbol(symbol))}", f'{latest.close:,.2f}',
                         f'{change:+.2f}%' if change is not None else None, delta_color='inverse')
-        quote[1].metric('开盘', f'{latest.open:,.2f}')
-        quote[2].metric('最高', f'{latest.high:,.2f}')
-        quote[3].metric('最低', f'{latest.low:,.2f}')
-        st.caption(f"截至 {frame.index[-1].date()} · 日线 · 前复权 · 红涨绿跌")
-        days = {'3个月': 90, '6个月': 180, '1年': 365}[window or '3个月']
-        render_daily_chart(frame, symbol=symbol, visible_start=pd.Timestamp(end - timedelta(days=days - 1)))
+        prefix = '周' if interval == '周线' else ''
+        quote[1].metric(prefix + '开盘', f'{latest.open:,.2f}')
+        quote[2].metric(prefix + '最高', f'{latest.high:,.2f}')
+        quote[3].metric(prefix + '最低', f'{latest.low:,.2f}')
+        partial = ' · 本周未结束' if interval == '周线' and latest.is_partial else ''
+        st.caption(f"截至 {frame.index[-1].date()} · {interval}{partial} · 前复权 · 红涨绿跌")
+        months = {'3个月': 3, '6个月': 6, '1年': 12, '3年': 36, '5年': 60}[window]
+        render_daily_chart(frame, symbol=symbol, visible_start=pd.Timestamp(end) - pd.DateOffset(months=months))

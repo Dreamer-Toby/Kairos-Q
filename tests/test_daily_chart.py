@@ -2,6 +2,7 @@ import json
 
 import pandas as pd
 
+from src.data.bar_intervals import weekly_bars
 from src.visualization.daily_chart import chart_document
 
 
@@ -32,3 +33,15 @@ def test_chart_metadata_cannot_break_out_of_script():
     assert symbol not in document
     assert payload_from(document)['symbol'] == symbol
     assert payload_from(document)['bars'][0]['volume'] is None
+
+
+def test_weekly_chart_moving_averages_use_weeks():
+    index = pd.bdate_range('2023-01-02', periods=400)
+    daily = pd.DataFrame({'open': range(400), 'high': range(400), 'low': range(400),
+                          'close': range(400), 'volume': 100.}, index=index)
+    weekly = weekly_bars(daily, as_of=index[-1].date())
+    data = payload_from(chart_document(weekly, symbol='AAPL', visible_start=index[250]))
+    assert data['interval'] == '1wk'
+    assert len(data['bars']) == 80
+    assert data['bars'][60]['ma60'] == weekly.close.iloc[1:61].mean()
+    assert data['bars'][19]['ma20'] == weekly.close.iloc[:20].mean()

@@ -22,6 +22,7 @@ from src.data.cleaning import validate_ohlcv_frame
 
 DAILY_DB_PATH = DATA_DIR / "daily.sqlite"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+SYMBOL_CACHE_LIMIT_BYTES = 10_000_000
 
 
 def completed_daily_date(now: datetime | None = None) -> date:
@@ -192,6 +193,8 @@ class DailyCache:
                             con.execute("DELETE FROM coverage WHERE symbol=? AND provider=? AND adjust=?", key)
                     self._store(con, key, frame, fetch_start, fetch_end, now)
                 con.execute("DELETE FROM failures WHERE symbol=? AND provider=? AND adjust=?", key)
+                if self._symbol_bytes(con, symbol) > SYMBOL_CACHE_LIMIT_BYTES:
+                    raise RuntimeError(f"{symbol} 缓存超过每股 10 MB 预算，本次更新未保存，原缓存保留。")
                 con.commit()
             except Exception as exc:
                 con.rollback()
@@ -233,6 +236,26 @@ class DailyCache:
     def summary(self) -> pd.DataFrame:
         with self.connect() as con:
             return pd.read_sql_query("SELECT symbol,provider,adjust,COUNT(*) AS rows,MIN(date) AS start,MAX(date) AS end,MAX(updated_at) AS updated_at FROM bars GROUP BY symbol,provider,adjust ORDER BY symbol,adjust", con)
+
+    @staticmethod
+    def _symbol_bytes(con, symbol: str) -> int:
+        # Shared SQLite pages cannot be attributed exactly to individual stocks.
+        # Charge UTF-8 record bytes plus an index/row overhead allowance per row.
+        total = 0
+        for table, columns in {
+            'bars': 'symbol,provider,adjust,date,payload,updated_at',
+            'coverage': 'symbol,provider,adjust,start,end,expires_at',
+            'series_metadata': 'symbol,provider,adjust,payload',
+            'failures': 'symbol,provider,adjust,retry_after,error',
+            'watchlist': 'symbol,name,position',
+        }.items():
+            sizes = '+'.join(f"COALESCE(length(CAST({column} AS BLOB)),0)" for column in columns.split(','))
+            total += con.execute(f'SELECT COALESCE(SUM({sizes}+256),0) FROM {table} WHERE symbol=?', (symbol,)).fetchone()[0]
+        return int(total)
+
+    def symbol_size_bytes(self, symbol: str) -> int:
+        with self.connect() as con:
+            return self._symbol_bytes(con, symbol)
 
     def size_bytes(self) -> int:
         return sum(p.stat().st_size for p in (self.path, Path(str(self.path) + '-wal')) if p.exists())

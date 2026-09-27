@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import pandas as pd
 import streamlit as st
 
 from src.data.daily_cache import DailyCache
+from src.data.bar_intervals import history_start, weekly_bars
 from src.market.instruments import completed_market_date, daily_series
 from src.visualization.daily_dashboard import apply_daily_style, _sync, render_daily_dashboard
 
@@ -31,7 +31,7 @@ def render_daily_settings() -> None:
     auto = st.toggle('进入工作台时自动更新行情', value=cache.auto_sync_enabled(), key='daily_auto_sync')
     if auto != cache.auto_sync_enabled():
         cache.set_auto_sync(auto)
-    st.caption('首次加载最近 365 个自然日，之后只补缺失区间；浏览图表不请求行情。')
+    st.caption('补齐最近 5 年（起点延伸至周一），之后只补缺失区间；日线与周线复用同一份缓存，切换周期不额外请求行情。')
     if st.button('同步全部自选', key='settings_sync'):
         _sync.clear()
         with st.spinner('正在同步…'):
@@ -41,7 +41,10 @@ def render_daily_settings() -> None:
     metrics = st.columns(3)
     metrics[0].metric('自选标的', len(watchlist))
     metrics[1].metric('本地日线', f'{int(summary.rows.sum()) if not summary.empty else 0:,}')
-    metrics[2].metric('缓存占用', f'{cache.size_bytes() / 1024 / 1024:.2f} MB')
+    metrics[2].metric('缓存占用', f'{cache.size_bytes() / 1_000_000:.2f} MB')
+    with st.expander('每股缓存预算'):
+        st.caption('每股 10 MB（10,000,000 字节），合计所有数据源与复权序列。按记录字节及每行 256 字节索引开销预留计算；共享 SQLite 文件大小另计。超过预算时拒绝本次写入并保留原缓存。')
+        st.dataframe(pd.DataFrame([{'标的': s, '名称': n, '预算占用 MB': round(cache.symbol_size_bytes(s) / 1_000_000, 3), '上限 MB': 10} for s, n in watchlist.items()]), hide_index=True, use_container_width=True)
     with st.expander('同步详情与错误记录'):
         results = st.session_state.get('daily_sync_results', [])
         if results:
@@ -60,13 +63,19 @@ def render_daily_settings() -> None:
         st.write('港美股默认采用 Yahoo 分红与拆股调整价格，同时保留源 OHLC、调整后收盘价、分红、拆股、币种和成交量。Yahoo 的未复权选项仍包含拆股调整，不提供后复权。')
         st.write('港美股成交量单位为股；A 股沿用源接口单位。缺失的成交额、换手率等字段不估算。百分比字段以百分点表示。')
         st.caption('分钟模式关闭。港美股回测当前支持单币种研究，尚不提供跨币种组合换算和完整本地交易约束。')
-    with st.expander('完整日线与导出'):
+        st.write('周线由本地日线按周一至周五汇总：首日开盘、最高价、最低价、末日收盘，成交量、成交额、分红和资本收益求和，拆股比例连乘；复权收盘取末日。周涨跌幅和振幅按上一周收盘重算。MA20/MA60 在周线下代表 20/60 周。')
+        st.write('周线以该周最后一个实际交易日标记，未到周五的当前周标为未结束。每日涨跌停、停牌状态等仍完整保留在日线中；换手率仅提供每日换手率之和（turnover_rate_sum），不冒充去重后的周换手率。缺失字段不补造。')
+    with st.expander('完整行情与导出'):
         if not watchlist:
             st.caption('添加自选后可查看完整数据。')
         else:
             symbol = st.selectbox('标的', list(watchlist), format_func=lambda s: f'{watchlist[s]} · {s}')
             end = completed_market_date(symbol)
             provider, adjust = daily_series(symbol)
-            frame = cache.read(symbol, provider, adjust, end - timedelta(days=364), end)
+            frame = cache.read(symbol, provider, adjust, history_start(end), end)
+            interval = st.radio('导出周期', ['日线', '周线'], horizontal=True)
+            if interval == '周线':
+                frame = weekly_bars(frame, as_of=end)
             st.dataframe(frame.sort_index(ascending=False), use_container_width=True)
-            st.download_button('导出日线 CSV', frame.to_csv().encode('utf-8-sig'), f'{symbol}_daily.csv', 'text/csv')
+            suffix = 'weekly' if interval == '周线' else 'daily'
+            st.download_button(f'导出{interval} CSV', frame.to_csv().encode('utf-8-sig'), f'{symbol}_{suffix}.csv', 'text/csv')
