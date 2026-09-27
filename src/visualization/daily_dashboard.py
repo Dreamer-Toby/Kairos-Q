@@ -22,7 +22,10 @@ def initialize_ui() -> None:
 def apply_daily_style() -> None:
     st.markdown("""<style>
       .stApp {font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;}
-      .block-container {max-width: 1480px; padding-top: 2.5rem; padding-bottom: 3rem;}
+      .block-container {max-width: 1480px; padding-top: 1rem; padding-bottom: 3rem;}
+      [data-testid="stHeader"] {height: 0; min-height: 0; background: transparent;}
+      [data-testid="stToolbar"] {height: 0;}
+      [data-testid="stExpandSidebarButton"] {position: fixed; top: 12px; left: 12px;}
       h1,h2,h3 {letter-spacing: -.035em;}
       [data-testid="stMetric"] {background: white; border: 1px solid #e5eaee;
         border-radius: 14px; padding: 14px 16px; min-height: 120px;}
