@@ -465,7 +465,7 @@ bash scripts/setup.sh
 ./start.command
 ```
 
-也可以在 Finder 双击 `start.command`。脚本会切换到项目目录，使用项目 `.venv`，不依赖当前终端所在位置。应用是本机浏览器界面，不是打包的 `.app` / DMG；服务默认只绑定 `127.0.0.1`。Windows 仍用 `.venv\Scripts\python -m streamlit run app.py`。
+也可以在 Finder 双击 `start.command`。脚本会切换到项目目录，使用项目 `.venv`，不依赖当前终端所在位置。应用界面在本机浏览器中，服务默认只绑定 `127.0.0.1`。也可使用下方的 macOS 图标启动器。Windows 仍用 `.venv\Scripts\python -m streamlit run app.py`。
 
 ### 自选与日线资料库
 
@@ -504,3 +504,16 @@ bash scripts/setup.sh
 - 港美股成交量单位为股，货币以接口实际返回为准，不能将 HKD 与 USD 的价格直接比较。回测默认选美股，可切换港股/A股；跨币种组合会明确拒绝，尚不提供历史 FX 组合换算。
 - 当前港美股回测是单币种、指定佣金的研究模式，未实现当地完整税费、港股 board lot 和清算约束，不应用 A 股真实交易约束。港美股日终模拟交易暂未开放。
 - 网络失败冷却 **30 秒**，从失败发生时计时；首页结果缓存也是 30 秒，手动同步仍遵守失败冷却。不会自动以每 30 秒频率轮询。
+
+
+### macOS 应用图标
+
+本机已安装 `/Applications/Kairos.app`。在 Finder 的“应用程序”中双击 Kairos，或通过 Spotlight 搜索 Kairos，即可自动启动本地服务并打开默认浏览器，无需终端。服务已经运行时会复用；关闭浏览器不会停止后台服务。重启 Mac 后再次点击图标即可，不会开机自动启动。
+
+启动器依赖当前项目目录及其 `.venv`，不是独立打包 Python 的发行版。若移动项目，需重新构建启动器：
+
+```bash
+bash scripts/build_macos_app.sh
+```
+
+构建使用 Xcode Command Line Tools 和项目 Python 环境，生成 `dist/Kairos.app`（本机架构、本地签名）；将它放入“应用程序”即可。日志位于 `logs/launcher.log`。启动器会检查项目路径、现有监听进程的目录及 Streamlit 健康状态，端口被其他项目占用时显示提示。原 `start.command` 仍可使用。

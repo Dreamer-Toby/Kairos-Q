@@ -28,3 +28,5 @@ results/figures/
 data/*.sqlite
 data/*.sqlite-*
 .DS_Store
+
+dist/
