@@ -6,7 +6,6 @@ __pycache__/
 .streamlit/secrets.toml
 AGENTS.md
 ROADMAP.md
-STRATEGY_INTERFACE.md
 PLANNER_HANDOFF.md
 prompts/
 data/calendar/
@@ -25,3 +24,7 @@ results/oms/
 results/paper_trading/
 results/reports/
 results/figures/
+
+data/*.sqlite
+data/*.sqlite-*
+.DS_Store

@@ -6,7 +6,8 @@ import pandas as pd
 
 
 REQUIRED_OHLCV_FIELDS = ["open", "high", "low", "close", "volume"]
-OPTIONAL_OHLCV_FIELDS = ["amount", "limit_up", "limit_down", "is_suspended", "is_tradable"]
+DAILY_NUMERIC_FIELDS = ["amplitude", "pct_change", "change", "turnover_rate", "prev_close"]
+OPTIONAL_OHLCV_FIELDS = ["amount", *DAILY_NUMERIC_FIELDS, "limit_up", "limit_down", "is_suspended", "is_tradable"]
 STANDARD_OHLCV_FIELDS = [*REQUIRED_OHLCV_FIELDS, *OPTIONAL_OHLCV_FIELDS]
 
 CHINESE_OHLCV_FIELD_MAP: Mapping[str, str] = {
@@ -18,6 +19,11 @@ CHINESE_OHLCV_FIELD_MAP: Mapping[str, str] = {
     "收盘": "close",
     "成交量": "volume",
     "成交额": "amount",
+    "振幅": "amplitude",
+    "涨跌幅": "pct_change",
+    "涨跌额": "change",
+    "换手率": "turnover_rate",
+    "昨收": "prev_close",
     "涨停价": "limit_up",
     "跌停价": "limit_down",
     "是否停牌": "is_suspended",
@@ -55,7 +61,7 @@ def normalize_ohlcv_frame(raw: pd.DataFrame) -> pd.DataFrame:
     if df["date"].isna().any():
         raise OHLCVValidationError("行情数据存在无法解析的日期。")
 
-    numeric_fields = ["open", "high", "low", "close", "volume", "amount", "limit_up", "limit_down"]
+    numeric_fields = ["open", "high", "low", "close", "volume", "amount", *DAILY_NUMERIC_FIELDS, "limit_up", "limit_down"]
     for field in [field for field in numeric_fields if field in df.columns]:
         df[field] = pd.to_numeric(df[field], errors="coerce")
 
@@ -102,7 +108,7 @@ def validate_ohlcv_frame(df: pd.DataFrame) -> pd.DataFrame:
         raise OHLCVValidationError("行情数据 close 字段不能为空。")
     if "amount" in result.columns:
         result["amount"] = pd.to_numeric(result["amount"], errors="coerce").fillna(0)
-    for field in ["limit_up", "limit_down"]:
+    for field in [*DAILY_NUMERIC_FIELDS, "limit_up", "limit_down"]:
         if field in result.columns:
             result[field] = pd.to_numeric(result[field], errors="coerce")
     for field in ["is_suspended", "is_tradable"]:

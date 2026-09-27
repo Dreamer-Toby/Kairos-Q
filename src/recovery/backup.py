@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from contextlib import closing
 from datetime import datetime
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 from typing import Any
 
 from src.config import BACKUPS_DIR, CONFIGS_DIR, MARKET_DB_PATH, OMS_DIR, PAPER_TRADING_DIR, RUNS_DB_PATH
 from src.notifications import NotificationManager
+from src.data.daily_cache import DAILY_DB_PATH
 
 
 @dataclass
@@ -61,7 +64,12 @@ class BackupManager:
                 copied_files = [item for item in destination.rglob("*") if item.is_file()]
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, destination)
+                if path.suffix == ".sqlite":
+                    # Include committed WAL data in a consistent snapshot.
+                    with closing(sqlite3.connect(path)) as source_db, closing(sqlite3.connect(destination)) as target_db:
+                        source_db.backup(target_db)
+                else:
+                    shutil.copy2(path, destination)
                 copied_files = [destination]
             for item in copied_files:
                 result.files.append(str(item.relative_to(target)))
@@ -112,7 +120,7 @@ class BackupManager:
             return None
 
     def default_sources(self) -> list[Path]:
-        return [MARKET_DB_PATH, RUNS_DB_PATH, CONFIGS_DIR, PAPER_TRADING_DIR, OMS_DIR]
+        return [DAILY_DB_PATH, MARKET_DB_PATH, RUNS_DB_PATH, CONFIGS_DIR, PAPER_TRADING_DIR, OMS_DIR]
 
     def _copy_path(self, source: Path, target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)

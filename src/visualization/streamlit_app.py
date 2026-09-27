@@ -54,8 +54,9 @@ from src.config import (
     PRESETS_DIR,
     REPORTS_DIR,
     RUNS_DIR,
-    ensure_project_dirs,
 )
+from src.data.daily_cache import DailyCache, completed_daily_date
+from src.visualization.daily_dashboard import initialize_ui
 from src.config_presets import delete_preset, list_presets, load_preset, save_preset, validate_preset
 from src.data import (
     CacheManager,
@@ -109,7 +110,7 @@ from src.visualization import (
 
 def _default_page_context() -> dict[str, Any]:
     defaults = AppDefaults()
-    symbols = list(DEFAULT_ETF_POOL)
+    symbols = list(DailyCache().watchlist())
     benchmark_config = BenchmarkConfig()
     market_rule = defaults.market_rule
     cash_policy = CashPolicy()
@@ -117,8 +118,8 @@ def _default_page_context() -> dict[str, Any]:
     return {
         "strategy_id": default_registry().specs()[0].strategy_id,
         "symbols": symbols,
-        "start_date": date.today() - timedelta(days=365 * 5),
-        "end_date": date.today(),
+        "start_date": completed_daily_date() - timedelta(days=364),
+        "end_date": completed_daily_date(),
         "initial_cash": float(defaults.initial_cash),
         "commission": float(defaults.commission),
         "use_cache": True,
@@ -161,11 +162,11 @@ def _default_base_config() -> dict[str, Any]:
 
 
 def render_backtest_page() -> None:
-    ensure_project_dirs()
+    initialize_ui()
     defaults = AppDefaults()
     registry = default_registry()
 
-    st.title("ETF 动量轮动回测系统")
+    st.title("日线策略回测")
     with st.sidebar:
         st.header("回测设置")
         preset_config = _render_preset_loader()
@@ -179,8 +180,8 @@ def render_backtest_page() -> None:
             preset_config.get("universe_mode"),
             preset_config.get("universe_config"),
         )
-        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), date.today() - timedelta(days=365 * 5)))
-        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), date.today()))
+        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), completed_daily_date() - timedelta(days=364)))
+        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), completed_daily_date()))
         initial_cash = st.number_input("初始资金", min_value=1_000.0, value=float(preset_config.get("initial_cash") or defaults.initial_cash), step=10_000.0)
         commission = st.number_input(
             "手续费率",
@@ -246,11 +247,11 @@ def render_backtest_page() -> None:
 
 
 def main() -> None:
-    ensure_project_dirs()
+    initialize_ui()
     defaults = AppDefaults()
     registry = default_registry()
 
-    st.title("ETF 动量轮动回测系统")
+    st.title("日线策略回测")
 
     with st.sidebar:
         st.header("回测设置")
@@ -266,8 +267,8 @@ def main() -> None:
             preset_config.get("universe_config"),
         )
 
-        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), date.today() - timedelta(days=365 * 5)))
-        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), date.today()))
+        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), completed_daily_date() - timedelta(days=364)))
+        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), completed_daily_date()))
         initial_cash = st.number_input(
             "初始资金",
             min_value=1_000.0,
@@ -1026,7 +1027,7 @@ def _render_batch_experiments(base_config: dict[str, Any]) -> None:
 def _render_system_management() -> None:
     st.subheader("System / 系统管理")
     st.caption("运维功能只做查看、手动触发和告警提示，不改变策略、回测或交易行为。")
-    system_tabs = st.tabs(["运维概览", "日志查看", "调度状态", "健康检查", "通知配置", "OMS / Kill Switch", "盘中监控", "灾备恢复"])
+    system_tabs = st.tabs(["运维概览", "日志查看", "调度状态", "健康检查", "通知配置", "OMS / Kill Switch", "灾备恢复"])
 
     with system_tabs[0]:
         _render_ops_overview()
@@ -1149,9 +1150,6 @@ def _render_system_management() -> None:
             st.error(f"读取 OMS / Kill Switch 状态失败：{exc}")
 
     with system_tabs[6]:
-        _render_intraday_monitor(list(DEFAULT_ETF_POOL), key_prefix="system_intraday")
-
-    with system_tabs[7]:
         _render_recovery_panel()
 
 
@@ -1340,7 +1338,7 @@ def _render_paper_trading(
 ) -> None:
     st.subheader("Paper Trading / 模拟交易")
     st.caption("日终批处理模拟交易：复用策略、风险约束和市场约束，但不接真实券商、不自动下单。")
-    paper_tabs = st.tabs(["会话管理", "每日运行", "复盘展示", "OMS / 手动干预", "盘中监控"])
+    paper_tabs = st.tabs(["会话管理", "每日运行", "复盘展示", "OMS / 手动干预"])
 
     with paper_tabs[0]:
         st.markdown("**创建新 session**")
@@ -1508,14 +1506,16 @@ def _render_paper_trading(
             except Exception as exc:  # noqa: BLE001
                 st.error(f"手动订单提交失败：{exc}")
 
-    with paper_tabs[4]:
-        _render_intraday_monitor(default_symbols, key_prefix="paper_intraday")
-
 
 def _render_data_manager() -> None:
     st.subheader("数据管理 / Data Manager")
     data_tabs = st.tabs(["缓存管理", "CSV 数据", "数据下载", "标的池管理", "交易日历", "行业数据", "外部信号"])
     with data_tabs[0]:
+        daily_cache = DailyCache()
+        st.markdown("**日线增量缓存**")
+        st.caption(f"SQLite · {daily_cache.size_bytes() / 1024 / 1024:.2f} MB · 历史数据长期复用")
+        st.dataframe(daily_cache.summary(), hide_index=True, use_container_width=True)
+        st.markdown("**研究快照 / 旧版 DuckDB 缓存**")
         _render_cache_manager()
     with data_tabs[1]:
         _render_csv_data_manager()
@@ -1945,11 +1945,11 @@ def _render_csv_data_manager() -> None:
 
 
 def _render_data_download_manager() -> None:
-    raw_symbols = st.text_area("下载 symbol 列表", value="\n".join(DEFAULT_ETF_POOL.keys()), height=140)
+    raw_symbols = st.text_area("下载 symbol 列表", value="\n".join(DailyCache().watchlist()), height=140)
     symbols = _parse_symbol_list(raw_symbols)
     date_cols = st.columns(2)
-    start_date = date_cols[0].date_input("下载开始日期", value=date.today() - timedelta(days=365))
-    end_date = date_cols[1].date_input("下载结束日期", value=date.today())
+    start_date = date_cols[0].date_input("下载开始日期", value=completed_daily_date() - timedelta(days=364))
+    end_date = date_cols[1].date_input("下载结束日期", value=completed_daily_date())
     st.selectbox("数据源", ["AKShare"], index=0, disabled=True)
     use_cache = st.checkbox("使用/写入缓存", value=True, key="download_use_cache")
     if st.button("下载并缓存"):
@@ -2305,8 +2305,8 @@ def _render_symbol_input(default_symbols: Any = None) -> list[str]:
     if isinstance(default_symbols, list) and default_symbols:
         default_text = "\n".join(str(symbol) for symbol in default_symbols)
     else:
-        default_text = "\n".join(f"{symbol}  {name}" for symbol, name in DEFAULT_ETF_POOL.items())
-    raw_text = st.text_area("ETF 标的池", value=default_text, height=160)
+        default_text = "\n".join(f"{symbol}  {name}" for symbol, name in DailyCache().watchlist().items())
+    raw_text = st.text_area("自选标的池", value=default_text, height=160)
     return _parse_symbol_text(raw_text)
 
 

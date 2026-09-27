@@ -12,6 +12,7 @@ from src.config import CACHE_DIR
 from src.data.base import DataProvider
 from src.data.cleaning import clean_ohlcv_frame
 from src.data.db import MarketDB, get_market_db_path
+from src.data.daily_cache import DailyCache, completed_daily_date
 from src.data.symbol_utils import AssetType, akshare_provider_id_for_symbol, detect_asset_type, normalize_symbol
 from src.logging import get_logger
 
@@ -24,19 +25,20 @@ class DataFetchError(RuntimeError):
 
 
 class AKShareETFProvider(DataProvider):
-    """AKShare ETF daily data provider with DuckDB cache and legacy CSV fallback."""
+    """AKShare daily provider with shared, incremental SQLite cache."""
 
     def __init__(
         self,
         cache_dir: Path | None = None,
         *,
-        max_retries: int = 3,
+        max_retries: int = 1,
         base_delay: float = 1.0,
         db_path: Path | None = None,
     ) -> None:
         self.cache_dir = cache_dir or CACHE_DIR
         self.db_path = get_market_db_path(self.cache_dir, db_path=db_path)
         self.market_db = MarketDB(self.db_path)
+        self.daily_cache = DailyCache(self.db_path.with_name("daily.sqlite"))
         self.max_retries = int(max_retries)
         self.base_delay = float(base_delay)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -81,44 +83,27 @@ class AKShareETFProvider(DataProvider):
         use_cache: bool = True,
     ) -> pd.DataFrame:
         symbol = normalize_symbol(symbol)
-        cache_file = self._cache_file(symbol, start_date, end_date, adjust)
+        if start_date > end_date:
+            raise ValueError("开始日期不能晚于结束日期。")
+        if adjust not in {"", "none", "qfq", "hfq"}:
+            raise ValueError("复权方式必须为 none、qfq 或 hfq。")
+        if detect_asset_type(symbol) == AssetType.UNKNOWN:
+            raise ValueError(f"无法识别标的：{symbol}")
+        end_date = min(end_date, completed_daily_date())
+        if start_date > end_date:
+            raise DataFetchError("指定区间尚无已完成的日线；收盘数据在上海时间 18:00 后更新。")
+        adjust = "" if adjust == "none" else adjust
+        if detect_asset_type(symbol) == AssetType.INDEX:
+            adjust = ""
         provider_id = akshare_provider_id_for_symbol(symbol)
-
-        db_existed_before_lookup = self.db_path.exists()
-        db_lookup_failed = False
+        fetch = lambda start, end: self._fetch_from_akshare(symbol, start, end, adjust)
         if use_cache:
-            try:
-                cached = self.market_db.load_history(
-                    symbol=symbol,
-                    provider=provider_id,
-                    adjust=adjust or "none",
-                    start_date=pd.Timestamp(start_date),
-                    end_date=pd.Timestamp(end_date),
-                )
-                if cached is not None:
-                    logger.info("market_data_cache_hit symbol=%s provider=%s rows=%s", symbol, provider_id, len(cached))
-                    return cached
-            except Exception as exc:  # noqa: BLE001 - fall back to source if local DB is unavailable.
-                db_lookup_failed = True
-                logger.warning("market_data_cache_read_failed symbol=%s error=%s", symbol, exc)
-                warnings.warn(f"DuckDB 行情缓存读取失败，改用源数据: {exc}", RuntimeWarning, stacklevel=2)
-
-            if (not db_existed_before_lookup or db_lookup_failed) and cache_file.exists():
-                cached = self._read_cache(cache_file)
-                if cached is not None:
-                    self._store_cache(symbol, adjust, cached)
-                    logger.info("legacy_cache_hit symbol=%s rows=%s", symbol, len(cached))
-                    return cached
-
-        logger.info("market_data_fetch_start symbol=%s provider=%s", symbol, provider_id)
-        df = self._fetch_from_akshare(symbol, start_date, end_date, adjust)
-        if df.empty:
+            frame = self.daily_cache.history(symbol, provider_id, adjust or "none", start_date, end_date, fetch)
+        else:
+            frame = fetch(start_date, end_date)
+        if frame.empty:
             raise DataFetchError(f"{symbol} 在指定区间没有可用行情。")
-
-        if use_cache:
-            self._store_cache(symbol, adjust, df, provider_id=provider_id)
-        logger.info("market_data_fetch_success symbol=%s provider=%s rows=%s", symbol, provider_id, len(df))
-        return df
+        return frame
 
     def _fetch_from_akshare(
         self,
@@ -152,16 +137,23 @@ class AKShareETFProvider(DataProvider):
                     start_date=start_date.strftime("%Y%m%d"),
                     end_date=end_date.strftime("%Y%m%d"),
                     adjust=adjust,
+                    timeout=15,
                 ),
                 symbol=symbol,
             )
         elif asset_type == AssetType.INDEX:
             raw = self._fetch_with_retry(
-                lambda: ak.stock_zh_index_daily_em(symbol=symbol),
+                lambda: ak.stock_zh_index_daily_em(
+                    symbol=("sz" if symbol.startswith("399") else "sh") + symbol,
+                    start_date=start_date.strftime("%Y%m%d"),
+                    end_date=end_date.strftime("%Y%m%d"),
+                ),
                 symbol=symbol,
             )
         else:
             raise DataFetchError(f"无法识别标的类型: {symbol}")
+        if raw is not None and raw.empty:
+            return pd.DataFrame()
         try:
             frame = clean_ohlcv_frame(raw)
             return frame.loc[(frame.index >= pd.Timestamp(start_date)) & (frame.index <= pd.Timestamp(end_date))]
@@ -200,27 +192,3 @@ class AKShareETFProvider(DataProvider):
         if last_exc is not None:
             raise last_exc
         return fetch_fn()
-
-    def _cache_file(self, symbol: str, start_date: date, end_date: date, adjust: str) -> Path:
-        safe_adjust = adjust or "none"
-        return self.cache_dir / f"akshare_etf_{symbol}_{start_date:%Y%m%d}_{end_date:%Y%m%d}_{safe_adjust}.csv"
-
-    def _read_cache(self, cache_file: Path) -> pd.DataFrame | None:
-        try:
-            cached = pd.read_csv(cache_file, index_col="date", parse_dates=True)
-            return clean_ohlcv_frame(cached)
-        except Exception as exc:  # noqa: BLE001
-            warnings.warn(f"旧 CSV 缓存读取失败，将改用源数据: {cache_file.name}: {exc}", RuntimeWarning, stacklevel=2)
-            return None
-
-    def _store_cache(self, symbol: str, adjust: str, frame: pd.DataFrame, *, provider_id: str | None = None) -> None:
-        try:
-            self.market_db.upsert_frame(
-                frame,
-                symbol=symbol,
-                provider=provider_id or akshare_provider_id_for_symbol(symbol),
-                adjust=adjust or "none",
-            )
-        except Exception as exc:  # noqa: BLE001 - cache write failure must not hide successful data fetch.
-            logger.warning("market_data_cache_write_failed symbol=%s error=%s", symbol, exc)
-            warnings.warn(f"DuckDB 行情缓存写入失败: {symbol}: {exc}", RuntimeWarning, stacklevel=2)

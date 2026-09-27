@@ -43,9 +43,13 @@ def daily_data_update(
 ) -> dict[str, Any]:
     if not _is_task_trading_day(end_date or date.today()):
         return _skip_non_trading_day("daily_data_update", end_date or date.today())
-    symbol_list = symbols or list(DEFAULT_ETF_POOL)
-    end = pd.Timestamp(end_date or date.today()).date()
-    start = pd.Timestamp(start_date or (pd.Timestamp(end) - pd.Timedelta(days=365))).date()
+    from src.data.daily_cache import DailyCache, completed_daily_date
+
+    symbol_list = list(DailyCache().watchlist()) if symbols is None else symbols
+    end = pd.Timestamp(end_date or completed_daily_date()).date()
+    start = pd.Timestamp(start_date or (pd.Timestamp(end) - pd.Timedelta(days=364))).date()
+    if not symbol_list:
+        return {"symbols": [], "rows": {}}
     provider = get_data_provider(provider_id)
     data = provider.get_history(symbol_list, start, end, adjust=adjust, use_cache=True)
     return {"symbols": symbol_list, "rows": {symbol: int(len(frame)) for symbol, frame in data.items()}}

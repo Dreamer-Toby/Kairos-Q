@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import streamlit as st
-
-from src.config import ensure_project_dirs
+from src.visualization.daily_dashboard import initialize_ui, apply_daily_style
 from src.visualization.streamlit_app import _default_page_context, _render_strategy_sandbox
 
 
-st.set_page_config(page_title="Strategy Sandbox", layout="wide")
-ensure_project_dirs()
+initialize_ui()
+apply_daily_style()
 ctx = _default_page_context()
 _render_strategy_sandbox(
     default_symbols=ctx["symbols"],

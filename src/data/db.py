@@ -13,11 +13,12 @@ import duckdb
 import pandas as pd
 
 from src.config import CACHE_DIR, DATA_DIR
-from src.data.cleaning import clean_ohlcv_frame, validate_ohlcv_frame
+from src.data.cleaning import OPTIONAL_OHLCV_FIELDS, clean_ohlcv_frame, validate_ohlcv_frame
 
 
 MARKET_DB_FILENAME = "market.duckdb"
 MARKET_DB_PATH = DATA_DIR / MARKET_DB_FILENAME
+EXTRA_DAILY_FIELDS = [field for field in OPTIONAL_OHLCV_FIELDS if field != "amount"]
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,11 @@ class MarketDB:
                 )
                 """
             )
+            existing_columns = {row[1] for row in con.execute("PRAGMA table_info('ohlcv')").fetchall()}
+            for field in EXTRA_DAILY_FIELDS:
+                if field not in existing_columns:
+                    sql_type = "BOOLEAN" if field.startswith("is_") else "DOUBLE"
+                    con.execute(f"ALTER TABLE ohlcv ADD COLUMN {field} {sql_type}")
             con.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_data_versions_unique ON data_versions(symbol, provider, adjust, start_date, end_date, checksum)"
             )
@@ -276,7 +282,9 @@ class MarketDB:
                 amount,
                 provider,
                 adjust,
-                updated_at
+                updated_at,
+                amplitude, pct_change, change, turnover_rate, prev_close,
+                limit_up, limit_down, is_suspended, is_tradable
             FROM ohlcv
             WHERE version_id = ?
             """
@@ -302,6 +310,7 @@ class MarketDB:
         frame = frame.set_index("date")
         frame.index = pd.DatetimeIndex(frame.index)
         frame.index.name = "date"
+        frame = frame.drop(columns=[field for field in EXTRA_DAILY_FIELDS if frame[field].isna().all()])
         return validate_ohlcv_frame(frame)
 
     def load_history(
@@ -337,6 +346,9 @@ class MarketDB:
         prepared = normalized.reset_index().copy()
         if "amount" not in prepared.columns:
             prepared["amount"] = 0.0
+        for field in EXTRA_DAILY_FIELDS:
+            if field not in prepared.columns:
+                prepared[field] = None
         prepared["symbol"] = str(symbol)
         prepared["provider"] = str(provider)
         prepared["adjust"] = str(adjust)
@@ -353,6 +365,7 @@ class MarketDB:
                 "close",
                 "volume",
                 "amount",
+                *EXTRA_DAILY_FIELDS,
                 "provider",
                 "adjust",
                 "updated_at",
@@ -368,7 +381,7 @@ class MarketDB:
         if "amount" not in checksum_frame.columns:
             checksum_frame["amount"] = 0.0
         checksum_frame["amount"] = pd.to_numeric(checksum_frame["amount"], errors="coerce").fillna(0.0)
-        checksum_frame = checksum_frame[["date", "open", "high", "low", "close", "volume", "amount"]].copy()
+        checksum_frame = checksum_frame[["date", "open", "high", "low", "close", "volume", "amount", *[field for field in EXTRA_DAILY_FIELDS if field in checksum_frame]]].copy()
         checksum_frame["date"] = pd.to_datetime(checksum_frame["date"], errors="coerce")
         payload_csv = checksum_frame.to_csv(index=False).encode("utf-8")
         checksum = hashlib.sha256(payload_csv).hexdigest()
