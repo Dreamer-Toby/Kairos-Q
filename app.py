@@ -6,7 +6,7 @@ from src.visualization.daily_dashboard import initialize_ui, render_daily_dashbo
 
 
 def main() -> None:
-    st.set_page_config(page_title="Kairos · 日线研究", page_icon=":material/monitoring:", layout="wide")
+    st.set_page_config(page_title="Kairos · 日线研究", page_icon=":material/monitoring:", layout="wide", initial_sidebar_state="collapsed")
     initialize_ui()
     page = st.navigation({
         "日线研究": [
@@ -20,9 +20,8 @@ def main() -> None:
             st.Page("pages/03_batch_experiments.py", title="批量实验", url_path="batch_experiments"),
             st.Page("pages/06_paper_trading.py", title="日终模拟交易", url_path="paper_trading"),
         ],
-        "资料与设置": [
-            st.Page("pages/07_data_management.py", title="数据管理", url_path="data_management"),
-            st.Page("pages/08_system.py", title="系统管理", url_path="system"),
+        "偏好": [
+            st.Page("pages/09_settings.py", title="设置", icon=":material/settings:", url_path="settings"),
         ],
     })
     page.run()

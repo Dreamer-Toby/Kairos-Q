@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from datetime import timedelta
+import pandas as pd
+import streamlit as st
+
+from src.data.daily_cache import DailyCache
+from src.market.instruments import completed_market_date, daily_series
+from src.visualization.daily_dashboard import apply_daily_style, _sync, render_daily_dashboard
+
+
+def render_daily_settings() -> None:
+    apply_daily_style()
+    title, back = st.columns([8, 1])
+    title.markdown('## 设置')
+    back.page_link(st.Page(render_daily_dashboard, title='日线工作台', default=True), label='工作台', icon=':material/arrow_back:')
+    section = st.segmented_control('设置分类', ['行情与同步', '数据工具', '日志与系统'], default='行情与同步')
+    if section == '数据工具':
+        from src.visualization.streamlit_app import _render_data_manager
+        _render_data_manager()
+        return
+    if section == '日志与系统':
+        from src.visualization.streamlit_app import _render_system_management
+        _render_system_management()
+        return
+    cache = DailyCache()
+    watchlist = cache.watchlist()
+    st.subheader('更新偏好')
+    auto = st.toggle('进入工作台时自动更新行情', value=cache.auto_sync_enabled(), key='daily_auto_sync')
+    if auto != cache.auto_sync_enabled():
+        cache.set_auto_sync(auto)
+    st.caption('首次加载最近 365 个自然日，之后只补缺失区间；浏览图表不请求行情。')
+    if st.button('同步全部自选', key='settings_sync'):
+        _sync.clear()
+        with st.spinner('正在同步…'):
+            st.session_state.daily_sync_results = _sync(tuple(watchlist), '|'.join(f'{s}:{completed_market_date(s)}' for s in watchlist))
+    st.subheader('本地资料库')
+    summary = cache.summary()
+    metrics = st.columns(3)
+    metrics[0].metric('自选标的', len(watchlist))
+    metrics[1].metric('本地日线', f'{int(summary.rows.sum()) if not summary.empty else 0:,}')
+    metrics[2].metric('缓存占用', f'{cache.size_bytes() / 1024 / 1024:.2f} MB')
+    with st.expander('同步详情与错误记录'):
+        results = st.session_state.get('daily_sync_results', [])
+        if results:
+            st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
+        with cache.connect() as con:
+            failures = pd.read_sql_query('SELECT symbol AS 标的, retry_after AS 可重试时间, error AS 原因 FROM failures', con)
+        if not failures.empty:
+            st.dataframe(failures, hide_index=True, use_container_width=True)
+        if st.session_state.get('stock_search_error'):
+            st.code(st.session_state.stock_search_error, language='text')
+        if not results and failures.empty and not st.session_state.get('stock_search_error'):
+            st.caption('暂无错误记录。')
+    with st.expander('数据源、复权与更新规则'):
+        st.write('港美股：Yahoo / yfinance；A 股：AKShare。日线以标的、来源、复权方式和日期为键，保存在 SQLite WAL 缓存中。')
+        st.write('港股按香港时区、美股按纽约时区，当地 18:00 后纳入当天日线；美国夏令时自动处理。失败冷却和页面同步结果缓存均为 30 秒，不定时轮询。')
+        st.write('港美股默认采用 Yahoo 分红与拆股调整价格，同时保留源 OHLC、调整后收盘价、分红、拆股、币种和成交量。Yahoo 的未复权选项仍包含拆股调整，不提供后复权。')
+        st.write('港美股成交量单位为股；A 股沿用源接口单位。缺失的成交额、换手率等字段不估算。百分比字段以百分点表示。')
+        st.caption('分钟模式关闭。港美股回测当前支持单币种研究，尚不提供跨币种组合换算和完整本地交易约束。')
+    with st.expander('完整日线与导出'):
+        if not watchlist:
+            st.caption('添加自选后可查看完整数据。')
+        else:
+            symbol = st.selectbox('标的', list(watchlist), format_func=lambda s: f'{watchlist[s]} · {s}')
+            end = completed_market_date(symbol)
+            provider, adjust = daily_series(symbol)
+            frame = cache.read(symbol, provider, adjust, end - timedelta(days=364), end)
+            st.dataframe(frame.sort_index(ascending=False), use_container_width=True)
+            st.download_button('导出日线 CSV', frame.to_csv().encode('utf-8-sig'), f'{symbol}_daily.csv', 'text/csv')

@@ -221,6 +221,15 @@ class DailyCache:
             con.executemany("INSERT INTO watchlist VALUES (?,?,?)", [(s, n or s, i) for i, (s, n) in enumerate(normalized.items())])
             con.execute("INSERT OR REPLACE INTO settings VALUES ('watchlist_initialized','1')")
 
+    def auto_sync_enabled(self) -> bool:
+        with self.connect() as con:
+            row = con.execute("SELECT value FROM settings WHERE key='auto_sync'").fetchone()
+            return row is None or row[0] == '1'
+
+    def set_auto_sync(self, enabled: bool) -> None:
+        with self.connect() as con, con:
+            con.execute("INSERT OR REPLACE INTO settings VALUES ('auto_sync',?)", ('1' if enabled else '0',))
+
     def summary(self) -> pd.DataFrame:
         with self.connect() as con:
             return pd.read_sql_query("SELECT symbol,provider,adjust,COUNT(*) AS rows,MIN(date) AS start,MAX(date) AS end,MAX(updated_at) AS updated_at FROM bars GROUP BY symbol,provider,adjust ORDER BY symbol,adjust", con)
