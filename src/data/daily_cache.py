@@ -57,8 +57,17 @@ class DailyCache:
                 CREATE TABLE IF NOT EXISTS watchlist (
                     symbol TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS series_metadata (
+                    symbol TEXT, provider TEXT, adjust TEXT, payload TEXT NOT NULL,
+                    PRIMARY KEY (symbol, provider, adjust)
+                );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
             """)
+
+            with con:
+                if not con.execute("SELECT 1 FROM settings WHERE key='cooldown_30s'").fetchone():
+                    con.execute("UPDATE failures SET retry_after=MIN(retry_after,?)", ((datetime.now(SHANGHAI) + timedelta(seconds=30)).isoformat(),))
+                    con.execute("INSERT INTO settings VALUES ('cooldown_30s','1')")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -79,7 +88,11 @@ class DailyCache:
             return pd.DataFrame()
         frame = pd.DataFrame([json.loads(row[1]) for row in rows], index=pd.to_datetime([row[0] for row in rows]))
         frame.index.name = "date"
-        return validate_ohlcv_frame(frame)
+        frame = validate_ohlcv_frame(frame)
+        metadata = con.execute("SELECT payload FROM series_metadata WHERE symbol=? AND provider=? AND adjust=?", key).fetchone()
+        if metadata:
+            frame.attrs.update(json.loads(metadata[0]))
+        return frame
 
     def read(self, symbol: str, provider: str, adjust: str, start: date, end: date) -> pd.DataFrame:
         with self.connect() as con:
@@ -110,6 +123,8 @@ class DailyCache:
     def _store(con, key, frame, start, end, now):
         if not frame.empty:
             frame = validate_ohlcv_frame(frame)
+            if frame.attrs:
+                con.execute("INSERT OR REPLACE INTO series_metadata VALUES (?,?,?,?)", (*key, json.dumps(frame.attrs)))
             # Delete only the fetched interval; all other dates remain untouched.
             con.execute("DELETE FROM bars WHERE symbol=? AND provider=? AND adjust=? AND date BETWEEN ? AND ?", (*key, str(start), str(end)))
             rows = []
@@ -154,7 +169,7 @@ class DailyCache:
                     # A single cached anchor detects qfq/hfq history rebasing.
                     # Include it even after long suspensions; five days is unsafe.
                     anchor = None
-                    if adjust in {"qfq", "hfq"} and bounds[0]:
+                    if adjust in {"qfq", "hfq", "split"} and bounds[0]:
                         anchor = date.fromisoformat(bounds[1] if lower > date.fromisoformat(bounds[1]) else bounds[0])
                         fetch_start, fetch_end = min(lower, anchor), max(upper, anchor)
                     frame = fetch(fetch_start, fetch_end)
@@ -181,7 +196,7 @@ class DailyCache:
             except Exception as exc:
                 con.rollback()
                 with con:
-                    con.execute("INSERT OR REPLACE INTO failures VALUES (?,?,?,?,?)", (*key, (now + timedelta(minutes=15)).isoformat(), str(exc)))
+                    con.execute("INSERT OR REPLACE INTO failures VALUES (?,?,?,?,?)", (*key, (datetime.now(SHANGHAI) + timedelta(seconds=30)).isoformat(), str(exc)))
                 raise
             return self._read(con, key, start, end)
 
@@ -189,9 +204,9 @@ class DailyCache:
         with self.connect() as con:
             initialized = con.execute("SELECT 1 FROM settings WHERE key='watchlist_initialized'").fetchone()
             if not initialized:
-                from src.config import DEFAULT_ETF_POOL
+                from src.config import DEFAULT_WATCHLIST
                 with con:
-                    con.executemany("INSERT OR IGNORE INTO watchlist VALUES (?,?,?)", [(s, n, i) for i, (s, n) in enumerate(DEFAULT_ETF_POOL.items())])
+                    con.executemany("INSERT OR IGNORE INTO watchlist VALUES (?,?,?)", [(s, n, i) for i, (s, n) in enumerate(DEFAULT_WATCHLIST.items())])
                     con.execute("INSERT OR IGNORE INTO settings VALUES ('watchlist_initialized','1')")
             return dict(con.execute("SELECT symbol,name FROM watchlist ORDER BY position").fetchall())
 
@@ -200,7 +215,7 @@ class DailyCache:
         normalized = {normalize_symbol(s): str(n).strip() for s, n in symbols.items()}
         for symbol in normalized:
             if detect_asset_type(symbol) == AssetType.UNKNOWN:
-                raise ValueError(f"无法识别标的：{symbol}；请输入支持的六位股票、ETF 或指数代码。")
+                raise ValueError(f"无法识别标的：{symbol}；请输入美股代码（AAPL）、港股代码（00700.HK）或六位 A 股代码。")
         with self.connect() as con, con:
             con.execute("DELETE FROM watchlist")
             con.executemany("INSERT INTO watchlist VALUES (?,?,?)", [(s, n or s, i) for i, (s, n) in enumerate(normalized.items())])

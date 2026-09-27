@@ -166,7 +166,7 @@ def test_watchlist_persists_deduplicates_and_can_be_empty(tmp_path):
     cache.save_watchlist({})
     assert DailyCache(cache.path).watchlist() == {}
     with pytest.raises(ValueError):
-        cache.save_watchlist({'bad': 'bad'})
+        cache.save_watchlist({'not/a/ticker': 'bad'})
     assert cache.watchlist() == {}
 
 

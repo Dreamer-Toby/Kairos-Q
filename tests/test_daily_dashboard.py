@@ -23,7 +23,7 @@ def test_daily_dashboard_renders_cached_data_and_watchlist_edits(tmp_path, monke
     assert not app.exception
     assert app.metric[0].value == '01'
     assert app.dataframe[0].value.iloc[0]['代码'] == '510300'
-    app.segmented_control[0].set_value('3个月').run()
+    app.segmented_control[1].set_value('3个月').run()
     assert not app.exception
     app.text_area[0].set_value('')
     app.button[0].click().run()

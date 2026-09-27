@@ -40,13 +40,23 @@ DEFAULT_ETF_POOL: dict[str, str] = {
 }
 
 
+DEFAULT_WATCHLIST: dict[str, str] = {
+    "00700.HK": "腾讯控股",
+    "09988.HK": "阿里巴巴",
+    "AAPL": "苹果",
+    "MSFT": "微软",
+    "NVDA": "英伟达",
+    "SPY": "标普500ETF",
+}
+
+
 @dataclass(frozen=True)
 class AppDefaults:
     initial_cash: float = 1_000_000.0
     commission: float = 0.0003
     data_adjust: str = "qfq"
     data_frequency: str = "daily"
-    data_provider: str = "akshare_etf"
+    data_provider: str = "global_daily"
     backtest_engine: str = "backtrader"
     market_rule: MarketRule = MarketRule()
 

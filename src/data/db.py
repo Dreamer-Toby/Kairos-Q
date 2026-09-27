@@ -284,7 +284,9 @@ class MarketDB:
                 adjust,
                 updated_at,
                 amplitude, pct_change, change, turnover_rate, prev_close,
-                limit_up, limit_down, is_suspended, is_tradable
+                limit_up, limit_down, is_suspended, is_tradable,
+                adj_close, dividends, stock_splits, capital_gains,
+                raw_open, raw_high, raw_low, raw_close
             FROM ohlcv
             WHERE version_id = ?
             """

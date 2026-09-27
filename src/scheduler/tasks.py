@@ -41,18 +41,22 @@ def daily_data_update(
     provider_id: str = "akshare",
     adjust: str = "qfq",
 ) -> dict[str, Any]:
-    if not _is_task_trading_day(end_date or date.today()):
-        return _skip_non_trading_day("daily_data_update", end_date or date.today())
-    from src.data.daily_cache import DailyCache, completed_daily_date
+    from src.data.daily_cache import DailyCache
+    from src.market.instruments import completed_market_date, market_for_symbol
 
     symbol_list = list(DailyCache().watchlist()) if symbols is None else symbols
-    end = pd.Timestamp(end_date or completed_daily_date()).date()
-    start = pd.Timestamp(start_date or (pd.Timestamp(end) - pd.Timedelta(days=364))).date()
     if not symbol_list:
         return {"symbols": [], "rows": {}}
+    if all(market_for_symbol(s) == "CN" for s in symbol_list) and not _is_task_trading_day(end_date or date.today()):
+        return _skip_non_trading_day("daily_data_update", end_date or date.today())
     provider = get_data_provider(provider_id)
-    data = provider.get_history(symbol_list, start, end, adjust=adjust, use_cache=True)
-    return {"symbols": symbol_list, "rows": {symbol: int(len(frame)) for symbol, frame in data.items()}}
+    rows = {}
+    for symbol in symbol_list:
+        end = min(pd.Timestamp(end_date).date(), completed_market_date(symbol)) if end_date else completed_market_date(symbol)
+        start = pd.Timestamp(start_date or (pd.Timestamp(end) - pd.Timedelta(days=364))).date()
+        data = provider.get_history([symbol], start, end, adjust=adjust, use_cache=True)
+        rows[symbol] = int(len(data[symbol]))
+    return {"symbols": symbol_list, "rows": rows}
 
 
 def daily_signal_compute(strategy_id: str = "monthly_momentum_rotation", symbols: list[str] | None = None) -> dict[str, Any]:

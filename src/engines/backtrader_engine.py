@@ -6,6 +6,7 @@ from typing import Any, Mapping
 
 import pandas as pd
 
+from src.market.instruments import currency_for_symbol
 from src.engines.base import BacktestConfig, BacktestEngine, BacktestResult
 from src.market import (
     BarState,
@@ -45,6 +46,13 @@ class BacktraderEngine(BacktestEngine):
         symbols = list(config.symbols)
         if not symbols:
             raise ValueError("至少需要一个标的才能回测。")
+        currencies = {market_data[s].attrs.get("currency", currency_for_symbol(s)) for s in symbols if s in market_data}
+        currencies.discard("")
+        if len(currencies) > 1:
+            raise ValueError("暂不支持跨币种组合回测，请分别研究港股/美股/A股；尚未接入历史汇率换算。")
+        overseas = any(market_data[s].attrs.get("market") in {"HK", "US"} for s in symbols if s in market_data)
+        if overseas and config.market_rule and config.market_rule.enable_market_constraints:
+            raise ValueError("港美股目前支持佣金研究模式，请关闭 A 股真实交易约束。")
         logger.info(
             "backtest_start engine=%s strategy=%s symbols=%s start=%s end=%s",
             self.engine_name,

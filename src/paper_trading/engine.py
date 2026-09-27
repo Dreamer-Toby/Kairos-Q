@@ -104,6 +104,8 @@ class PaperTradingEngine:
         )
         portfolio = current_session.load_portfolio()
         data = dict(market_data) if market_data is not None else self._load_market_data(current_session, current_date, use_cache=use_cache)
+        if any(frame.attrs.get("market") in {"HK", "US"} for frame in data.values()):
+            raise ValueError("港美股目前开放日线研究与回测；日终模拟交易尚未适配当地日历、费用和每手规则。")
         prices = _latest_prices(data, current_date)
         strategy_instance = strategy or default_registry().create(current_session.strategy_id)
         decision = self._generate_decision(strategy_instance, data, current_session, current_date)

@@ -56,6 +56,7 @@ from src.config import (
     RUNS_DIR,
 )
 from src.data.daily_cache import DailyCache, completed_daily_date
+from src.market.instruments import market_for_symbol, currency_for_symbol, completed_market_date
 from src.visualization.daily_dashboard import initialize_ui
 from src.config_presets import delete_preset, list_presets, load_preset, save_preset, validate_preset
 from src.data import (
@@ -111,6 +112,10 @@ from src.visualization import (
 def _default_page_context() -> dict[str, Any]:
     defaults = AppDefaults()
     symbols = list(DailyCache().watchlist())
+    if symbols:
+        primary = "US" if any(market_for_symbol(s) == "US" for s in symbols) else market_for_symbol(symbols[0])
+        symbols = [s for s in symbols if market_for_symbol(s) == primary]
+    history_end = min((completed_market_date(s) for s in symbols), default=completed_daily_date())
     benchmark_config = BenchmarkConfig()
     market_rule = defaults.market_rule
     cash_policy = CashPolicy()
@@ -118,8 +123,8 @@ def _default_page_context() -> dict[str, Any]:
     return {
         "strategy_id": default_registry().specs()[0].strategy_id,
         "symbols": symbols,
-        "start_date": completed_daily_date() - timedelta(days=364),
-        "end_date": completed_daily_date(),
+        "start_date": history_end - timedelta(days=364),
+        "end_date": history_end,
         "initial_cash": float(defaults.initial_cash),
         "commission": float(defaults.commission),
         "use_cache": True,
@@ -180,8 +185,9 @@ def render_backtest_page() -> None:
             preset_config.get("universe_mode"),
             preset_config.get("universe_config"),
         )
-        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), completed_daily_date() - timedelta(days=364)))
-        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), completed_daily_date()))
+        history_end = min((completed_market_date(s) for s in symbols), default=completed_daily_date())
+        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), history_end - timedelta(days=364)))
+        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), history_end))
         initial_cash = st.number_input("初始资金", min_value=1_000.0, value=float(preset_config.get("initial_cash") or defaults.initial_cash), step=10_000.0)
         commission = st.number_input(
             "手续费率",
@@ -267,8 +273,9 @@ def main() -> None:
             preset_config.get("universe_config"),
         )
 
-        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), completed_daily_date() - timedelta(days=364)))
-        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), completed_daily_date()))
+        history_end = min((completed_market_date(s) for s in symbols), default=completed_daily_date())
+        start_date = st.date_input("开始日期", value=_date_from_preset(preset_config.get("start_date"), history_end - timedelta(days=364)))
+        end_date = st.date_input("结束日期", value=_date_from_preset(preset_config.get("end_date"), history_end))
         initial_cash = st.number_input(
             "初始资金",
             min_value=1_000.0,
@@ -1561,8 +1568,8 @@ def _render_factor_analysis(
     default_symbol_text = "\n".join(default_symbols or DEFAULT_ETF_POOL.keys())
     factor_cols = st.columns(2)
     symbol_text = factor_cols[0].text_area("因子标的池", value=default_symbol_text, height=140, key="factor_analysis_symbols")
-    provider_options = {"AKShare": "akshare", "CSV": "csv"}
-    default_provider_label = "CSV" if default_provider_id in {"csv", "csv_file"} else "AKShare"
+    provider_options = {"自动市场路由（港美股 / A股）": "global_daily", "CSV": "csv"}
+    default_provider_label = "CSV" if default_provider_id in {"csv", "csv_file"} else "自动市场路由（港美股 / A股）"
     provider_label = factor_cols[1].selectbox(
         "行情数据源",
         list(provider_options),
@@ -1789,8 +1796,8 @@ def _render_strategy_sandbox(
         key="sandbox_symbols",
     )
     symbols = _parse_symbol_text(symbol_text)
-    provider_options = {"AKShare": "akshare", "CSV": "csv"}
-    default_provider_label = "CSV" if data_provider_id in {"csv", "csv_file"} else "AKShare"
+    provider_options = {"自动市场路由（港美股 / A股）": "global_daily", "CSV": "csv"}
+    default_provider_label = "CSV" if data_provider_id in {"csv", "csv_file"} else "自动市场路由（港美股 / A股）"
     sandbox_provider = top_cols[1].selectbox(
         "行情数据源",
         list(provider_options),
@@ -1950,7 +1957,7 @@ def _render_data_download_manager() -> None:
     date_cols = st.columns(2)
     start_date = date_cols[0].date_input("下载开始日期", value=completed_daily_date() - timedelta(days=364))
     end_date = date_cols[1].date_input("下载结束日期", value=completed_daily_date())
-    st.selectbox("数据源", ["AKShare"], index=0, disabled=True)
+    st.selectbox("数据源", ["自动市场路由（港美股 / A股）"], index=0, disabled=True)
     use_cache = st.checkbox("使用/写入缓存", value=True, key="download_use_cache")
     if st.button("下载并缓存"):
         provider = get_data_provider("akshare")
@@ -2287,8 +2294,8 @@ def _render_strategy_selector(specs: list[StrategySpec], preferred_strategy_id: 
 
 
 def _render_data_provider_selector(default_provider_id: str) -> str:
-    provider_options = {"AKShare": "akshare", "CSV": "csv"}
-    default_label = "CSV" if default_provider_id in {"csv", "csv_file"} else "AKShare"
+    provider_options = {"自动市场路由（港美股 / A股）": "global_daily", "CSV": "csv"}
+    default_label = "CSV" if default_provider_id in {"csv", "csv_file"} else "自动市场路由（港美股 / A股）"
     selected_label = st.selectbox(
         "数据源",
         list(provider_options),
@@ -2305,7 +2312,10 @@ def _render_symbol_input(default_symbols: Any = None) -> list[str]:
     if isinstance(default_symbols, list) and default_symbols:
         default_text = "\n".join(str(symbol) for symbol in default_symbols)
     else:
-        default_text = "\n".join(f"{symbol}  {name}" for symbol, name in DailyCache().watchlist().items())
+        watchlist = DailyCache().watchlist()
+        label = st.selectbox("回测市场", ["美股", "港股", "A股"])
+        market = {"美股": "US", "港股": "HK", "A股": "CN"}[label]
+        default_text = "\n".join(f"{symbol}  {name}" for symbol, name in watchlist.items() if market_for_symbol(symbol) == market)
     raw_text = st.text_area("自选标的池", value=default_text, height=160)
     return _parse_symbol_text(raw_text)
 
@@ -2440,6 +2450,11 @@ def _render_strategy_params(spec: StrategySpec, preset_params: Any = None) -> di
 
 
 def _render_execution_settings(default_rule: MarketRule, symbols: list[str] | None = None) -> tuple[MarketRule, CashPolicy]:
+    if any(market_for_symbol(s) in {"HK", "US"} for s in (symbols or [])):
+        currencies = sorted({currency_for_symbol(s) for s in symbols})
+        st.caption("港美股研究模式 · 本币计价 " + "/".join(currencies))
+        st.caption("使用设定佣金；暂不模拟港股每手、当地税费与结算约束。跨币种组合需分开回测。")
+        return MarketRule(enable_market_constraints=False), CashPolicy()
     with st.expander("真实交易约束", expanded=False):
         enabled = st.checkbox("启用真实交易约束", value=default_rule.enable_market_constraints)
         asset_mode = st.selectbox(

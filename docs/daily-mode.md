@@ -44,3 +44,18 @@ bash scripts/setup.sh
 其余五只默认 ETF 在本次联网验证中遇到代理连接断开（`ProxyError`）；缓存保留成功的 `510300`，失败标的显示待重试并进入冷却。没有把不完整同步标成成功。源站本次返回的最新交易日为 2026-09-24，早于同步目标 2026-09-25，界面展示实际日期。
 
 CI 定义覆盖 macOS、Windows、Linux（Python 3.11）；本地只能确认 macOS 结果，远端 CI 需要分支推送后执行。
+
+
+## 港美股优先更新
+
+行情入口增加 `GlobalDailyProvider`。同一 SQLite 库按 `yahoo_us` / `yahoo_hk` / AKShare 来源隔离序列；`series_metadata` 保存来源币种、市场、时区、成交量单位和价格口径。新建自选以港美股为主，已有自选不自动覆盖。
+
+冷却改为失败后 30 秒；已有数据库中旧 15 分钟冷却首次升级时缩短到最多 30 秒，重启后仍保留。首页结果 TTL 同步改为 30 秒，避免后台已可重试而 UI 仍缓存一小时错误。自动同步按用户打开或操作页面触发，不做定时行情轮询。
+
+实测：AAPL 的一年区间返回 251 根日线，00700.HK 返回 245 根；货币与时区分别为 USD / America/New_York 和 HKD / Asia/Hong_Kong，分红拆股及源 OHLC 已入库。AAPL 再读缓存约 10.6 ms，251 根日线的买入持有研究回测已运行完成。联网结果与耗时仅代表本次验证。
+
+新增测试覆盖港美股代码归一化、美国夏令时、Yahoo 结束日期排他语义、币种和公司行为持久化、增量锚点、30 秒冷却及旧数据迁移、跨币种阻止、美国数据更新不沿用中国节假日。
+
+接口与交易时段参考：[yfinance history](https://ranaroussi.github.io/yfinance/reference/yfinance.price_history.html)、[NYSE 时段](https://www.nyse.com/trade/trading-information)、[HKEX 每手与交易规则](https://www.hkex.com.hk/Global/Exchange/FAQ/Securities-Market/Trading/Securities-Market-Operations?sc_lang=en)。18:00 是本应用保守的数据发布等待时间，不是交易所收盘时间。港股每手与完整费用、跨币种组合 FX、港美股日终模拟交易不在本次实现范围内。
+
+港美股示例六只全部同步成功（腾讯、阿里、AAPL、MSFT、NVDA、SPY），与原先沪深300缓存合计约 792 KiB。首页默认观察港美股，只同步当前观察市场，避免旧 A 股自选的网络错误拖慢港美股页面。最终完整回归 564 项通过（20.44 秒）。浏览器已验证港美股首页、币种、缓存日期和腾讯日线图。

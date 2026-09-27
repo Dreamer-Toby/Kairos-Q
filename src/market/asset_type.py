@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from src.market.instruments import normalize_market_symbol, market_for_symbol
 from src.market.fees import ETF_FEE_SCHEDULE, STOCK_FEE_SCHEDULE, FeeSchedule
 
 
@@ -38,16 +39,13 @@ COMMON_INDEX_SYMBOLS = {
 
 
 def normalize_symbol(symbol: str) -> str:
-    text = str(symbol).strip().upper().split(".")[0]
-    if text.startswith("*ST"):
-        text = text[3:]
-    elif text.startswith("ST"):
-        text = text[2:]
-    return text
+    return normalize_market_symbol(symbol)
 
 
 def get_asset_type(symbol: str) -> AssetType:
     code = normalize_symbol(symbol)
+    if market_for_symbol(code) in {"HK", "US"}:
+        return AssetType.ETF if code in {"SPY", "QQQ", "VTI", "VOO", "IWM", "DIA"} else AssetType.STOCK
     if code in COMMON_INDEX_SYMBOLS:
         return AssetType.INDEX
     if len(code) == 6 and code.startswith(("51", "15", "16", "18")):
@@ -60,6 +58,11 @@ def get_asset_type(symbol: str) -> AssetType:
 def get_asset_profile(symbol: str, *, asset_type_override: str | AssetType | None = "auto", is_st: bool = False) -> AssetProfile:
     asset_type = _resolve_asset_type(symbol, asset_type_override)
     st_flag = bool(is_st or is_st_symbol(symbol))
+    if market_for_symbol(symbol) in {"HK", "US"}:
+        # Overseas execution constraints are not modelled by the CN rule set.
+        return AssetProfile(asset_type=asset_type, settlement="T+0", price_limit_pct=0.0,
+                            lot_size=0, allow_st=False,
+                            default_fee_schedule=FeeSchedule(min_commission=0.0, stamp_tax_rate=0.0, transfer_fee_rate=0.0))
     if asset_type == AssetType.STOCK:
         return AssetProfile(
             asset_type=AssetType.STOCK,
@@ -103,7 +106,7 @@ def get_asset_profile(symbol: str, *, asset_type_override: str | AssetType | Non
 
 def is_st_symbol(symbol: str) -> bool:
     text = str(symbol).strip().upper()
-    return text.startswith(("ST", "*ST"))
+    return text.startswith(("ST", "*ST")) and normalize_symbol(text).isdigit()
 
 
 def is_t1_sell_blocked(
@@ -114,6 +117,8 @@ def is_t1_sell_blocked(
     asset_type_override: str | AssetType | None = "auto",
     calendar: Any | None = None,
 ) -> bool:
+    if market_for_symbol(symbol) in {"HK", "US"}:
+        return False
     profile = get_asset_profile(symbol, asset_type_override=asset_type_override)
     if profile.settlement != "T+1":
         return False

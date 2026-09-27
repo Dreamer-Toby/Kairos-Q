@@ -6,7 +6,7 @@ import pandas as pd
 
 
 REQUIRED_OHLCV_FIELDS = ["open", "high", "low", "close", "volume"]
-DAILY_NUMERIC_FIELDS = ["amplitude", "pct_change", "change", "turnover_rate", "prev_close"]
+DAILY_NUMERIC_FIELDS = ["amplitude", "pct_change", "change", "turnover_rate", "prev_close", "adj_close", "dividends", "stock_splits", "capital_gains", "raw_open", "raw_high", "raw_low", "raw_close"]
 OPTIONAL_OHLCV_FIELDS = ["amount", *DAILY_NUMERIC_FIELDS, "limit_up", "limit_down", "is_suspended", "is_tradable"]
 STANDARD_OHLCV_FIELDS = [*REQUIRED_OHLCV_FIELDS, *OPTIONAL_OHLCV_FIELDS]
 
