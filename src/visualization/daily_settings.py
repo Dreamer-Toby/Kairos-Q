@@ -22,6 +22,8 @@ def render_daily_settings() -> None:
     if section == '日志与系统':
         from src.visualization.streamlit_app import _render_system_management
         _render_system_management()
+        with st.expander('开源组件'):
+            st.caption('TradingView Lightweight Charts™ · Copyright (с) 2025 [TradingView, Inc.](https://www.tradingview.com/)')
         return
     cache = DailyCache()
     watchlist = cache.watchlist()

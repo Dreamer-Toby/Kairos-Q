@@ -36,4 +36,4 @@ def chart_document(frame: pd.DataFrame, *, symbol: str, visible_start: pd.Timest
 
 
 def render_daily_chart(frame: pd.DataFrame, *, symbol: str, visible_start: pd.Timestamp) -> None:
-    components.html(chart_document(frame, symbol=symbol, visible_start=visible_start), height=720, scrolling=False)
+    components.html(chart_document(frame, symbol=symbol, visible_start=visible_start), height=680, scrolling=False)

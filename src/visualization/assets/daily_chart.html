@@ -14,9 +14,8 @@ button:focus-visible { outline: 2px solid #19766a; outline-offset: 2px; }
 #legend { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 9px 12px; min-height: 55px; font-variant-numeric: tabular-nums; line-height: 1.6; }
 #chart { height: 510px; }
 #hint, #status { padding: 5px 12px; color: #627480; line-height: 1.6; }
+#hint:empty { display: none; }
 #status { border-top: 1px solid #edf0f3; font-variant-numeric: tabular-nums; }
-footer { font-size: 10px; padding: 6px 12px; color: #84939c; }
-a { color: inherit; }
 @media (max-width: 600px) { #chart { height: 430px; } button { padding: 7px 9px; } }
 </style></head>
 <body><div class="shell">
@@ -33,8 +32,7 @@ a { color: inherit; }
 <div id="legend" aria-label="日线行情"></div>
 <div id="chart" role="img" aria-label="交互式日K线和成交量图，支持拖动和缩放"></div>
 <div id="status" role="status"></div>
-<div id="hint">拖动平移 · 双指上下滑动／滚轮缩放 · 双指左右滑动平移 · 拖动坐标轴调整比例</div>
-<footer>TradingView Lightweight Charts™ · Copyright (с) 2025 <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView, Inc.</a></footer>
+<div id="hint"></div>
 </div>
 <script>/* CHART_LIBRARY */</script>
 <script>
@@ -45,7 +43,6 @@ const up = '#ce635d', down = '#19766a';
 const host = document.getElementById('chart');
 const status = document.getElementById('status');
 const hint = document.getElementById('hint');
-const defaultHint = hint.textContent;
 const chart = L.createChart(host, {
     autoSize: true,
     layout: { background: { color: '#ffffff' }, textColor: '#627480', fontFamily: "-apple-system, PingFang SC, sans-serif", attributionLogo: true,
@@ -102,7 +99,7 @@ function setMode(next) {
     mode = next; startPoint = null;
     for (const id of ['pan','horizontal','trend']) document.getElementById(id).setAttribute('aria-pressed', String(id === mode));
     chart.applyOptions({ handleScroll: { pressedMouseMove: mode === 'pan' } });
-    hint.textContent = mode === 'pan' ? defaultHint : mode === 'horizontal' ? '在价格图点击放置水平线；Esc 取消。辅助线仅保留在当前图表。' : '在价格图依次点击趋势线起点、终点；Esc 取消。辅助线仅保留在当前图表。';
+    hint.textContent = mode === 'pan' ? '' : mode === 'horizontal' ? '在价格图点击放置水平线；Esc 取消。辅助线仅保留在当前图表。' : '在价格图依次点击趋势线起点、终点；Esc 取消。辅助线仅保留在当前图表。';
 }
 for (const id of ['pan','horizontal','trend']) document.getElementById(id).onclick = () => setMode(id);
 chart.subscribeClick(event => {
