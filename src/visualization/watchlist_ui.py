@@ -5,6 +5,7 @@ import streamlit as st
 
 from src.data.daily_cache import DailyCache
 from src.data.instrument_search import local_matches, search_instruments
+from src.market.instruments import BENCHMARKS
 
 MARKETS = {'HK': '港股', 'US': '美股', 'CN': 'A股'}
 
@@ -58,11 +59,14 @@ def render_add_stock(cache: DailyCache, watchlist: dict[str, str]) -> None:
 
 
 def render_watchlist(cache: DailyCache, watchlist: dict[str, str], visible: dict[str, str]) -> str | None:
-    if st.session_state.get('daily_selected') not in visible:
+    if st.session_state.get('daily_selected') not in visible and st.session_state.get('daily_selected') not in BENCHMARKS:
         st.session_state.daily_selected = next(iter(visible), None)
+    pins = cache.pinned_symbols()
     for symbol, name in visible.items():
         stock, remove = st.columns([5, 1], gap='small')
         label = name if len(name) <= 14 else name[:14] + '…'
+        if symbol in pins:
+            label = '★ ' + label
         if stock.button(f'{label} · {symbol}', help=f'{name} · {symbol}', key='select_' + symbol, use_container_width=True,
                         type='primary' if symbol == st.session_state.daily_selected else 'secondary'):
             st.session_state.daily_selected = symbol
@@ -76,3 +80,24 @@ def render_watchlist(cache: DailyCache, watchlist: dict[str, str], visible: dict
     if not visible:
         st.caption('还没有自选，点击 ＋ 添加。' if not watchlist else '此市场暂无自选。')
     return st.session_state.daily_selected
+
+
+def render_watchlist_order(cache: DailyCache, watchlist: dict[str, str]) -> None:
+    with st.popover('排序与置顶', use_container_width=True):
+        if not watchlist:
+            st.caption('添加股票后可调整顺序。')
+            return
+        symbol = st.selectbox('调整股票', list(watchlist), format_func=lambda s: f'{watchlist[s]} · {s}', key='order_symbol')
+        pins = cache.pinned_symbols()
+        pinned = symbol in pins
+        if st.button('取消置顶' if pinned else '置顶', key='pin_stock', use_container_width=True):
+            cache.pin_symbol(symbol, not pinned)
+            st.rerun()
+        group = [s for s in watchlist if (s in pins) == pinned]
+        up, down = st.columns(2)
+        if up.button('↑ 上移', disabled=group.index(symbol) == 0, use_container_width=True):
+            cache.move_symbol(symbol, -1)
+            st.rerun()
+        if down.button('↓ 下移', disabled=group.index(symbol) == len(group)-1, use_container_width=True):
+            cache.move_symbol(symbol, 1)
+            st.rerun()

@@ -12,6 +12,18 @@ COMMON_INSTRUMENTS = {
     'GOOGL': ('谷歌', 'Google Alphabet'),
     'NVDA': ('英伟达', 'Nvidia'),
     'AAPL': ('苹果', 'Apple'),
+    'BE': ('Bloom Energy', '布鲁姆能源'),
+    'GLW': ('康宁', 'Corning'),
+    'MU': ('美光科技', 'Micron'),
+    'NVO': ('诺和诺德', 'Novo Nordisk'),
+    'TSM': ('台积电 ADR', 'TSMC'),
+    'INTC': ('英特尔', 'Intel'),
+    'V': ('Visa', 'VISA 维萨'),
+    'BAC': ('美国银行', 'Bank of America'),
+    'TSLA': ('特斯拉', 'Tesla'),
+    'META': ('Meta', 'Facebook'),
+    '03690.HK': ('美团', 'Meituan'),
+    '01810.HK': ('小米集团', 'Xiaomi'),
 }
 
 

@@ -13,6 +13,8 @@ button:disabled { opacity: .4; cursor: default; }
 button:focus-visible { outline: 2px solid #19766a; outline-offset: 2px; }
 #legend { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 9px 12px; min-height: 55px; font-variant-numeric: tabular-nums; line-height: 1.6; }
 #chart { height: 510px; }
+.tools input[type="text"] {width: 100px; padding: 7px; border: 1px solid #dbe4e8; border-radius: 6px; font: inherit;}
+.tools label {display: flex; align-items: center; gap: 3px;}
 #hint, #status { padding: 5px 12px; color: #627480; line-height: 1.6; }
 #hint:empty { display: none; }
 #status { border-top: 1px solid #edf0f3; font-variant-numeric: tabular-nums; }
@@ -23,6 +25,8 @@ button:focus-visible { outline: 2px solid #19766a; outline-offset: 2px; }
 <button id="pan" aria-pressed="true" title="鼠标拖动查看历史，Esc 返回此模式">拖动</button>
 <button id="horizontal" aria-pressed="false" title="点击价格图添加支撑或阻力水平线">水平线</button>
 <button id="trend" aria-pressed="false" title="在价格图依次点击起点与终点">趋势线</button>
+<input id="line-label" type="text" aria-label="辅助线名称" placeholder="辅助线名称" maxlength="80">
+<label><input id="important" type="checkbox">重要</label>
 <button id="undo" disabled title="删除最后一条辅助线">撤销</button>
 <button id="clear" disabled>清空辅助线</button>
 <button id="zoom-in" aria-label="放大K线" title="放大K线">＋</button>
@@ -45,7 +49,7 @@ const status = document.getElementById('status');
 const hint = document.getElementById('hint');
 const chart = L.createChart(host, {
     autoSize: true,
-    layout: { background: { color: '#ffffff' }, textColor: '#627480', fontFamily: "-apple-system, PingFang SC, sans-serif", attributionLogo: true,
+    layout: { background: { color: '#ffffff' }, textColor: '#627480', fontFamily: "-apple-system, PingFang SC, sans-serif", attributionLogo: false,
         panes: { separatorColor: '#e6eeef', separatorHoverColor: '#cbdedb' } },
     grid: { vertLines: { color: '#f1f4f6' }, horzLines: { color: '#edf0f3' } },
     crosshair: { mode: L.CrosshairMode.Normal,
@@ -68,6 +72,10 @@ for (const [period, color] of [[20, '#d9a34b'], [60, '#647ba6']]) {
 }
 const volume = chart.addSeries(L.HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1);
 volume.setData(input.bars.filter(b => b.volume !== null).map(b => ({ time: b.time, value: b.volume, color: b.close >= b.open ? '#ce635d88' : '#19766a88' })));
+for (const [period, color] of [[5, '#d9a34b'], [20, '#647ba6']]) {
+    const average = chart.addSeries(L.LineSeries, {color, lineWidth:1, priceFormat:{type:'volume'}, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false}, 1);
+    average.setData(input.bars.filter(b => b['vma'+period] != null).map(b => ({time:b.time,value:b['vma'+period]})));
+}
 chart.panes()[0].setStretchFactor(4);
 chart.panes()[1].setStretchFactor(1);
 const byDate = new Map(input.bars.map(b => [b.time, b]));
@@ -76,7 +84,7 @@ const number = value => value == null ? '—' : value.toLocaleString('zh-CN', { 
 function showBar(bar) {
     const values = [input.symbol + ' · ' + bar.time, '开 '+number(bar.open), '高 '+number(bar.high), '低 '+number(bar.low), '收 '+number(bar.close),
         '量 '+(bar.volume == null ? '—' : bar.volume.toLocaleString('zh-CN'))+(input.volumeUnit === 'shares' ? ' 股' : ''),
-        'MA20'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma20), 'MA60'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma60), input.currency];
+        'MA20'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma20), 'MA60'+(input.interval === '1wk' ? '周 ' : ' ')+number(bar.ma60), '量MA5 '+number(bar.vma5), '量MA20 '+number(bar.vma20), input.currency];
     document.getElementById('legend').replaceChildren(...values.map((text, i) => {
         const span = document.createElement('span'); span.textContent = text;
         if (i >= 1 && i <= 4) span.style.color = bar.close >= bar.open ? up : down;
@@ -87,40 +95,56 @@ function showBar(bar) {
 }
 showBar(input.bars[input.bars.length-1]);
 chart.subscribeCrosshairMove(event => showBar((event.time && byDate.get(dateString(event.time))) || input.bars[input.bars.length-1]));
-let mode = 'pan', startPoint = null;
-const drawings = [];
+let mode = 'pan', startPoint = null, pending = false;
+const drawings = input.drawings || [];
+function draw(item) {
+    const title = (item.important ? '★ ' : '') + item.label;
+    if (item.kind === 'horizontal') {
+        candles.createPriceLine({price:item.price,color:item.color,lineWidth:item.important?3:1,lineStyle:L.LineStyle.Dashed,axisLabelVisible:true,title});
+    } else {
+        const points = item.points.map(p => ({time:input.interval === '1wk' ? p.plot_time : p.time,value:p.value}));
+        if (points.some(p => !p.time || !byDate.has(p.time)) || points[0].time === points[1].time) return;
+        const series = chart.addSeries(L.LineSeries, {color:item.color,lineWidth:item.important?3:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null});
+        series.setData(points);
+    }
+}
+for (const item of drawings) draw(item);
 function updateStatus() {
     const range = chart.timeScale().getVisibleRange();
     status.textContent = (range ? `${dateString(range.from)} — ${dateString(range.to)} · ` : '') + `辅助线 ${drawings.length} 条`;
     document.getElementById('undo').disabled = document.getElementById('clear').disabled = !drawings.length;
 }
 chart.timeScale().subscribeVisibleTimeRangeChange(updateStatus);
+function save(action, data) {
+    pending = true;
+    document.querySelectorAll('.tools button').forEach(button => button.disabled = true);
+    hint.textContent = '正在保存…';
+    window.parent.postMessage({type:'kairos:drawing',value:{event_id:crypto.randomUUID(),action,...data,view:chart.timeScale().getVisibleLogicalRange()}}, '*');
+}
 function setMode(next) {
     mode = next; startPoint = null;
     for (const id of ['pan','horizontal','trend']) document.getElementById(id).setAttribute('aria-pressed', String(id === mode));
-    chart.applyOptions({ handleScroll: { pressedMouseMove: mode === 'pan' } });
-    hint.textContent = mode === 'pan' ? '' : mode === 'horizontal' ? '在价格图点击放置水平线；Esc 取消。辅助线仅保留在当前图表。' : '在价格图依次点击趋势线起点、终点；Esc 取消。辅助线仅保留在当前图表。';
+    chart.applyOptions({handleScroll:{pressedMouseMove:mode === 'pan'}});
+    hint.textContent = mode === 'pan' ? '' : mode === 'horizontal' ? '点击价格图放置水平线；Esc 取消。' : '依次点击趋势线起点、终点；Esc 取消。';
 }
 for (const id of ['pan','horizontal','trend']) document.getElementById(id).onclick = () => setMode(id);
 chart.subscribeClick(event => {
-    if (mode === 'pan' || event.paneIndex !== 0 || !event.point || !event.time) return;
+    if (pending || mode === 'pan' || event.paneIndex !== 0 || !event.point || !event.time) return;
     const price = candles.coordinateToPrice(event.point.y);
-    if (price === null) return;
-    if (mode === 'horizontal') {
-        const line = candles.createPriceLine({ price, color: '#7c6aac', lineWidth: 1, lineStyle: L.LineStyle.Dashed, axisLabelVisible: true, title: '水平线' });
-        drawings.push(() => candles.removePriceLine(line));
-    } else {
-        const point = { time: dateString(event.time), value: price };
+    if (price === null || price <= 0) return;
+    const drawing = {id:crypto.randomUUID(),kind:mode,color:'#7c6aac',important:document.getElementById('important').checked,
+        label:document.getElementById('line-label').value || (mode === 'horizontal' ? '水平线' : '趋势线')};
+    if (mode === 'horizontal') drawing.price = price;
+    else {
+        const point = {time:dateString(event.time),value:price};
         if (!startPoint) { startPoint = point; hint.textContent = `起点 ${point.time} / ${number(price)}，再点击终点；Esc 取消。`; return; }
         if (startPoint.time === point.time) { hint.textContent = '请选择另一个交易日作为终点；Esc 取消。'; return; }
-        const line = chart.addSeries(L.LineSeries, { color: '#7c6aac', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null });
-        line.setData([startPoint, point].sort((a,b) => a.time.localeCompare(b.time)));
-        drawings.push(() => chart.removeSeries(line));
+        drawing.points = [startPoint,point].sort((a,b) => a.time.localeCompare(b.time));
     }
-    setMode('pan'); updateStatus();
+    save('upsert',{drawing});
 });
-document.getElementById('undo').onclick = () => { drawings.pop()?.(); setMode('pan'); updateStatus(); };
-document.getElementById('clear').onclick = () => { while (drawings.length) drawings.pop()(); setMode('pan'); updateStatus(); };
+document.getElementById('undo').onclick = () => save('delete',{ids:[drawings[drawings.length-1].id]});
+document.getElementById('clear').onclick = () => save('delete',{ids:drawings.map(d => d.id)});
 function reset() {
     setMode('pan'); candles.priceScale().applyOptions({ autoScale: true }); volume.priceScale().applyOptions({ autoScale: true });
     const from = Math.max(0, input.bars.findIndex(b => b.time >= input.visibleStart));
@@ -136,5 +160,7 @@ document.getElementById('zoom-in').onclick = () => zoom(.75);
 document.getElementById('zoom-out').onclick = () => zoom(1/.75);
 document.getElementById('reset').onclick = reset;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') setMode('pan'); });
-reset(); updateStatus();
+reset();
+if (input.view && Number.isFinite(input.view.from) && Number.isFinite(input.view.to) && input.view.from < input.view.to) chart.timeScale().setVisibleLogicalRange(input.view);
+updateStatus();
 </script></body></html>

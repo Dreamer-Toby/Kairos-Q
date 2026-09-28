@@ -63,8 +63,18 @@ class DailyCache:
                     PRIMARY KEY (symbol, provider, adjust)
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE IF NOT EXISTS drawings (
+                    symbol TEXT, id TEXT, payload TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    PRIMARY KEY(symbol,id)
+                );
+                CREATE TABLE IF NOT EXISTS quote_snapshots (
+                    symbol TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at TEXT,
+                    retry_after TEXT, error TEXT
+                );
             """)
 
+            if 'pinned' not in {r[1] for r in con.execute('PRAGMA table_info(watchlist)')}:
+                con.execute('ALTER TABLE watchlist ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
             with con:
                 if not con.execute("SELECT 1 FROM settings WHERE key='cooldown_30s'").fetchone():
                     con.execute("UPDATE failures SET retry_after=MIN(retry_after,?)", ((datetime.now(SHANGHAI) + timedelta(seconds=30)).isoformat(),))
@@ -209,9 +219,9 @@ class DailyCache:
             if not initialized:
                 from src.config import DEFAULT_WATCHLIST
                 with con:
-                    con.executemany("INSERT OR IGNORE INTO watchlist VALUES (?,?,?)", [(s, n, i) for i, (s, n) in enumerate(DEFAULT_WATCHLIST.items())])
+                    con.executemany("INSERT OR IGNORE INTO watchlist(symbol,name,position) VALUES (?,?,?)", [(s, n, i) for i, (s, n) in enumerate(DEFAULT_WATCHLIST.items())])
                     con.execute("INSERT OR IGNORE INTO settings VALUES ('watchlist_initialized','1')")
-            return dict(con.execute("SELECT symbol,name FROM watchlist ORDER BY position").fetchall())
+            return dict(con.execute("SELECT symbol,name FROM watchlist ORDER BY pinned DESC,position").fetchall())
 
     def save_watchlist(self, symbols: dict[str, str]) -> None:
         from src.data.symbol_utils import detect_asset_type, AssetType, normalize_symbol
@@ -220,9 +230,31 @@ class DailyCache:
             if detect_asset_type(symbol) == AssetType.UNKNOWN:
                 raise ValueError(f"无法识别标的：{symbol}；请输入美股代码（AAPL）、港股代码（00700.HK）或六位 A 股代码。")
         with self.connect() as con, con:
+            pins = dict(con.execute('SELECT symbol,pinned FROM watchlist'))
             con.execute("DELETE FROM watchlist")
-            con.executemany("INSERT INTO watchlist VALUES (?,?,?)", [(s, n or s, i) for i, (s, n) in enumerate(normalized.items())])
+            con.executemany("INSERT INTO watchlist VALUES (?,?,?,?)", [(s, n or s, i, pins.get(s, 0)) for i, (s, n) in enumerate(normalized.items())])
             con.execute("INSERT OR REPLACE INTO settings VALUES ('watchlist_initialized','1')")
+
+    def pinned_symbols(self) -> set[str]:
+        with self.connect() as con:
+            return {r[0] for r in con.execute('SELECT symbol FROM watchlist WHERE pinned=1')}
+
+    def pin_symbol(self, symbol: str, pinned: bool) -> None:
+        with self.connect() as con, con:
+            con.execute('UPDATE watchlist SET pinned=? WHERE symbol=?', (int(pinned), symbol))
+
+    def move_symbol(self, symbol: str, offset: int) -> None:
+        if offset not in (-1, 1):
+            raise ValueError('offset must be -1 or 1')
+        with self.connect() as con, con:
+            con.execute('BEGIN IMMEDIATE')
+            rows = con.execute('SELECT symbol,position,pinned FROM watchlist ORDER BY pinned DESC,position').fetchall()
+            index = next((i for i, row in enumerate(rows) if row[0] == symbol), -1)
+            target = index + offset
+            if index < 0 or not 0 <= target < len(rows) or rows[index][2] != rows[target][2]:
+                return
+            con.execute('UPDATE watchlist SET position=? WHERE symbol=?', (rows[target][1], symbol))
+            con.execute('UPDATE watchlist SET position=? WHERE symbol=?', (rows[index][1], rows[target][0]))
 
     def auto_sync_enabled(self) -> bool:
         with self.connect() as con:
@@ -248,6 +280,8 @@ class DailyCache:
             'series_metadata': 'symbol,provider,adjust,payload',
             'failures': 'symbol,provider,adjust,retry_after,error',
             'watchlist': 'symbol,name,position',
+            'quote_snapshots': 'symbol,payload,fetched_at,retry_after,error',
+            'drawings': 'symbol,id,payload,updated_at',
         }.items():
             sizes = '+'.join(f"COALESCE(length(CAST({column} AS BLOB)),0)" for column in columns.split(','))
             total += con.execute(f'SELECT COALESCE(SUM({sizes}+256),0) FROM {table} WHERE symbol=?', (symbol,)).fetchone()[0]

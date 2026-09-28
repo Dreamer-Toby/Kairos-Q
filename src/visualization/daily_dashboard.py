@@ -7,10 +7,13 @@ import streamlit as st
 
 from src.data.daily_cache import DailyCache
 from src.data.bar_intervals import history_start, weekly_bars
-from src.market.instruments import completed_market_date, currency_for_symbol, daily_series, market_for_symbol
+from src.market.instruments import completed_market_date, currency_for_symbol, daily_series, market_for_symbol, BENCHMARKS, INDEX_MARKETS
 from src.data.watchlist import sync_watchlist
 from src.visualization.daily_chart import render_daily_chart
-from src.visualization.watchlist_ui import render_add_stock, render_watchlist, MARKETS
+from src.visualization.watchlist_ui import render_add_stock, render_watchlist, render_watchlist_order, MARKETS
+from src.visualization.market_overview import render_benchmarks, render_valuation
+from src.visualization.annotation_ui import render_annotation_editor
+from src.data.chart_annotations import ChartAnnotations
 
 
 @st.cache_resource
@@ -47,13 +50,20 @@ def render_daily_dashboard() -> None:
     apply_daily_style()
     cache = DailyCache()
     watchlist = cache.watchlist()
-    targets = {s: completed_market_date(s) for s in watchlist}
+    instruments = {**watchlist, **BENCHMARKS}
+    targets = {s: completed_market_date(s) for s in instruments}
     heading, refresh_col, settings_col = st.columns([7, 1, 1])
     heading.markdown('## 市场工作台')
     refresh = refresh_col.button('刷新', icon=':material/refresh:', use_container_width=True)
     settings_col.page_link('pages/09_settings.py', label='设置', icon=':material/settings:')
     if refresh:
         _sync.clear()
+    if cache.auto_sync_enabled() or refresh:
+        results = _sync(tuple(instruments), '|'.join(f'{s}:{targets[s]}' for s in instruments))
+        st.session_state.daily_sync_results = results
+        if any(r['状态'] != '已同步' for r in results):
+            st.caption('部分行情暂未更新，当前显示上次数据。详情可在设置中查看。')
+    render_benchmarks(cache)
     overview, research = st.columns([1, 3], gap='large')
     with overview, st.container(border=True, key='watchlist_panel'):
         title, add = st.columns([2.5, 1.5])
@@ -61,24 +71,20 @@ def render_daily_dashboard() -> None:
         with add:
             render_add_stock(cache, watchlist)
         market_filter = st.selectbox('市场', ['全部', '港股', '美股', 'A股'], key='watchlist_market', label_visibility='collapsed')
+        render_watchlist_order(cache, watchlist)
         market = {'港股': 'HK', '美股': 'US', 'A股': 'CN'}.get(market_filter)
         visible = {s: n for s, n in watchlist.items() if market is None or market_for_symbol(s) == market}
-        symbol = render_watchlist(cache, watchlist, visible)
+        with st.container(height=620, border=False):
+            symbol = render_watchlist(cache, watchlist, visible)
     with research:
         if not symbol:
             st.info('从左侧添加或选择一只股票，开始查看行情。')
             return
-        if visible and (cache.auto_sync_enabled() or refresh):
-            with st.spinner('正在更新行情…'):
-                results = _sync(tuple(visible), '|'.join(f'{s}:{targets[s]}' for s in visible))
-            st.session_state.daily_sync_results = results
-            if any(r['状态'] != '已同步' for r in results):
-                st.caption('部分行情暂未更新，当前显示上次数据。详情可在设置中查看。')
         end = targets[symbol]
         provider, adjust = daily_series(symbol)
         frame = cache.read(symbol, provider, adjust, history_start(end), end)
         name, interval_col, period = st.columns([2, 1, 1.3])
-        name.markdown(f'### {html.escape(watchlist[symbol])}')
+        name.markdown(f'### {html.escape(instruments[symbol])}')
         name.caption(f'{symbol} · {MARKETS[market_for_symbol(symbol)]}')
         interval = interval_col.segmented_control('周期', ['日线', '周线'], default='日线', key='chart_interval') or '日线'
         window = period.selectbox('观察区间', ['3个月', '6个月', '1年', '3年', '5年'], key='chart_window')
@@ -98,6 +104,10 @@ def render_daily_dashboard() -> None:
         quote[2].metric(prefix + '最高', f'{latest.high:,.2f}')
         quote[3].metric(prefix + '最低', f'{latest.low:,.2f}')
         partial = ' · 本周未结束' if interval == '周线' and latest.is_partial else ''
-        st.caption(f"截至 {frame.index[-1].date()} · {interval}{partial} · 前复权 · 红涨绿跌")
+        basis = '指数点位' if symbol in INDEX_MARKETS else '前复权'
+        st.caption(f"截至 {frame.index[-1].date()} · {interval}{partial} · {basis} · 红涨绿跌")
+        render_valuation(symbol, cache, refresh=cache.auto_sync_enabled() or refresh)
         months = {'3个月': 3, '6个月': 6, '1年': 12, '3年': 36, '5年': 60}[window]
-        render_daily_chart(frame, symbol=symbol, visible_start=pd.Timestamp(end) - pd.DateOffset(months=months))
+        annotations = ChartAnnotations(cache)
+        render_daily_chart(frame, symbol=symbol, visible_start=pd.Timestamp(end) - pd.DateOffset(months=months), annotations=annotations)
+        render_annotation_editor(symbol, annotations)

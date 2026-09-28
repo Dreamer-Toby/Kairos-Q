@@ -6,7 +6,7 @@ import pandas as pd
 
 from src.data.akshare_provider import AKShareETFProvider, DataFetchError
 from src.data.cleaning import clean_ohlcv_frame
-from src.market.instruments import completed_market_date, daily_series, market_for_symbol, normalize_market_symbol
+from src.market.instruments import completed_market_date, daily_series, market_for_symbol, normalize_market_symbol, yahoo_symbol, INDEX_MARKETS
 
 
 class GlobalDailyProvider(AKShareETFProvider):
@@ -26,16 +26,30 @@ class GlobalDailyProvider(AKShareETFProvider):
         if start_date > end_date:
             raise DataFetchError('该市场尚无已完成的日线；按交易所当地时间 18:00 更新。')
         provider_id, cache_adjust = daily_series(symbol, adjust)
+        if symbol in INDEX_MARKETS:
+            adjust = 'none'
         fetch = lambda a, b: self._fetch_yahoo(symbol, a, b, adjust)
+        if symbol == 'HSTECH.HK':
+            fetch = self._fetch_hstech
         frame = self.daily_cache.history(symbol, provider_id, cache_adjust, start_date, end_date, fetch) if use_cache else fetch(start_date, end_date)
         if frame.empty:
             raise DataFetchError(f'{symbol} 在指定区间没有可用日线。')
         return frame
 
+    @staticmethod
+    def _fetch_hstech(start: date, end: date) -> pd.DataFrame:
+        import akshare as ak
+        raw = ak.stock_hk_index_daily_sina('HSTECH')
+        frame = clean_ohlcv_frame(raw).loc[str(start):str(end)]
+        if frame.empty:
+            raise DataFetchError('恒生科技数据源返回空历史。')
+        frame.attrs.update(currency='HKD', market='HK', volume_unit='shares', timezone='Asia/Hong_Kong', price_basis='index', source='Sina Finance')
+        return frame
+
     def _fetch_yahoo(self, symbol: str, start: date, end: date, adjust: str) -> pd.DataFrame:
         import yfinance as yf
 
-        ticker_code = str(int(symbol[:-3])).zfill(4) + '.HK' if symbol.endswith('.HK') else symbol
+        ticker_code = yahoo_symbol(symbol)
         ticker = yf.Ticker(ticker_code)
         raw = ticker.history(start=start.isoformat(), end=(end + timedelta(days=1)).isoformat(),
                              interval='1d', auto_adjust=False, actions=True, repair=False,

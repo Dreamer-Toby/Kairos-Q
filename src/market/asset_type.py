@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from src.market.instruments import normalize_market_symbol, market_for_symbol
+from src.market.instruments import normalize_market_symbol, market_for_symbol, INDEX_MARKETS
 from src.market.fees import ETF_FEE_SCHEDULE, STOCK_FEE_SCHEDULE, FeeSchedule
 
 
@@ -44,6 +44,8 @@ def normalize_symbol(symbol: str) -> str:
 
 def get_asset_type(symbol: str) -> AssetType:
     code = normalize_symbol(symbol)
+    if code in INDEX_MARKETS:
+        return AssetType.INDEX
     if market_for_symbol(code) in {"HK", "US"}:
         return AssetType.ETF if code in {"SPY", "QQQ", "VTI", "VOO", "IWM", "DIA"} else AssetType.STOCK
     if code in COMMON_INDEX_SYMBOLS:
@@ -58,7 +60,7 @@ def get_asset_type(symbol: str) -> AssetType:
 def get_asset_profile(symbol: str, *, asset_type_override: str | AssetType | None = "auto", is_st: bool = False) -> AssetProfile:
     asset_type = _resolve_asset_type(symbol, asset_type_override)
     st_flag = bool(is_st or is_st_symbol(symbol))
-    if market_for_symbol(symbol) in {"HK", "US"}:
+    if market_for_symbol(symbol) in {"HK", "US"} and asset_type != AssetType.INDEX:
         # Overseas execution constraints are not modelled by the CN rule set.
         return AssetProfile(asset_type=asset_type, settlement="T+0", price_limit_pct=0.0,
                             lot_size=0, allow_st=False,
