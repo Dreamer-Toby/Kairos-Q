@@ -12,4 +12,4 @@ def test_data_manager_exposes_external_signal_area() -> None:
 
 
 def test_strategy_interface_document_exists() -> None:
-    assert Path("STRATEGY_INTERFACE.md").exists()
+    assert Path("docs/strategy_development_guide.md").exists()
