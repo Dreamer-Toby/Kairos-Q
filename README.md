@@ -1,5 +1,18 @@
 # Kairos-Q
 
+## Overview (English)
+
+**Kairos-Q** is a local quantitative research, backtesting, and simulated-trading platform in Python, backed by DuckDB/SQLite storage, an 8-page Streamlit web console (`app.py`, `pages/`), and a headless JSON CLI (`cli.py`).
+
+- **Markets & Frequency**: Built for daily-frequency China A-share ETFs, stocks, and indices via AKShare (`akshare`) or offline local CSV files (`data/csv/{symbol}.csv`). A-share polling snapshots and 1/5/15-minute DuckDB bar storage exist for intraday monitoring and risk input, while backtesting is daily only. Online HK/US market feeds and non-A-share market rules are not implemented.
+- **Backtesting Engine**: Backtrader-based execution adapter (`src/engines/backtrader_engine.py`) behind a custom `StrategyBase` target-weight interface (close-of-bar signal, next-bar-open fill), layered with portfolio constraints (position/turnover/drawdown limits) and A-share execution rules (T+1 stock settlement, price limits, lot sizing, suspension/volume caps, CN fees, and fixed-bps or square-root impact slippage).
+- **Factor Research & Portfolio Construction**: Cross-sectional factor analysis (Pearson IC, Spearman RankIC, IR, quantile long-short returns, decay, correlation, and industry/market-cap/double neutralization) plus multi-factor optimizers (equal weight, min variance, risk parity, max Sharpe with sample or shrinkage covariance).
+- **Experiments & Analytics**: Sequential parameter-grid batch runner (`BatchRunner`), performance reports (including optional QuantStats HTML), Brinson attribution, walk-forward testing, Monte Carlo simulation, multiple-testing checks (Bonferroni, FDR, Deflated Sharpe), and Implementation Shortfall TCA.
+- **Paper Trading, OMS & Ops**: End-of-day paper trading routed through a stateful OMS (pre-trade compliance checks, real-time loss/drawdown/anomaly controls, persistent Kill Switch, manual overrides), local `SimulatedBroker` with TWAP slicing (`QMT`/`IBKR` adapters are placeholders; no live brokerage trading), position/cash reconciliation, APScheduler jobs, health checks, notifications, and checkpoint/backup recovery.
+- **Quick Start**: Requires Python 3.10+ (3.11/3.12 recommended). Run `pip install -r requirements.txt`, launch the UI with `streamlit run app.py`, or run headless backtests/batches via `python cli.py --help` (see [快速开始](#快速开始) and [Headless CLI](#headless-cli) below).
+
+---
+
 Kairos-Q 是一个本地运行的量化研究与模拟交易系统，覆盖数据获取、策略回测、因子研究、批量实验、Paper Trading、OMS 风控、模拟 Broker、对账、TCA、日志调度和运维面板。
 
 项目当前以 A 股 ETF / 股票 / 指数的日频研究为主，提供盘中监控和分钟 K 线存储基础设施，但不接入真实券商、不自动实盘下单。
